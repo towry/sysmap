@@ -38,10 +38,12 @@ func Load(path string) (string, *Model, []Diag, error) {
 	}
 	abs, _ := filepath.Abs(path)
 	l.expand(m, []string{abs})
-	// Flows, cycles and multi-store joins are decided on the composed model, after every bind has been applied.
+	// Flows, cycles, store joins, gateways and mirrors are decided on the composed model, after every bind has been applied.
 	l.diags = append(l.diags, m.checkFlows()...)
 	l.diags = append(l.diags, m.checkCycles()...)
 	l.diags = append(l.diags, m.checkStoreJoins()...)
+	l.diags = append(l.diags, m.checkGateways()...)
+	l.diags = append(l.diags, m.checkMirrors()...)
 	return l.source(m), m, l.finish(m), nil
 }
 

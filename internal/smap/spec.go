@@ -126,6 +126,8 @@ rules checked by 'sysmap check'
          a dependency cycle between nodes, unless one of them has "| cycle: <reason>"
          a node that reads two or more independently fed core stores (~>), unless each store
          has "| scope: <coverage, schedule, basis>" and the reader has "| join: <rule>"
+         an edge into a node with "| gateway: <id[, id...]>" from outside the gateway subtree
+         a malformed "| mirror: <id> : <reason>" or empty "| gateway:" line (unknown id is an error)
   --tasks also warns: a task names an unknown node; a + or ~ node has no task
   --refs also checks each @ path[:line]: the path must stay inside the repository root,
          exist (unless the node is marked +), and a line number must not pass the end of

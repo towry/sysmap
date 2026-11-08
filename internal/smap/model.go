@@ -200,6 +200,7 @@ func (m *Model) DependentPaths(id string) map[string][]string {
 		for _, e := range m.Edges {
 			if m.InSubtree(e.From, cur) && e.Async && !(isNew && cur == id) && !m.InSubtree(e.To, cur) && !m.InSubtree(e.To, id) {
 				if store := m.Nodes[e.To]; store != nil && store.Kind == Core {
+					anyReader := false
 					for _, re := range m.Edges {
 						if re.Async || !m.InSubtree(re.To, store.ID) || m.InSubtree(re.From, store.ID) || m.InSubtree(re.From, cur) || m.InSubtree(re.From, id) {
 							continue
@@ -207,9 +208,15 @@ func (m *Model) DependentPaths(id string) map[string][]string {
 						if isNew && m.Nodes[re.From] != nil && m.Nodes[re.From].Mark != "" {
 							continue
 						}
+						anyReader = true
 						if _, seen := next[re.From]; !seen {
 							next[re.From] = hop{to: cur, via: store.ID}
 							queue = append(queue, re.From)
+						}
+					}
+					if cur == id || anyReader {
+						if _, seen := next[store.ID]; !seen {
+							next[store.ID] = hop{to: cur}
 						}
 					}
 				}
@@ -284,7 +291,7 @@ func DetailValue(n *Node, prefix string) string {
 	return ""
 }
 
-// StoreWriters returns the sorted external nodes that asynchronously write (~>) into id's subtree.
+// StoreWriters returns the sorted external nodes that asynchronously write (~>) directly to id.
 func (m *Model) StoreWriters(id string) []string {
 	n := m.Nodes[id]
 	if n == nil || n.Kind != Core {
@@ -292,11 +299,112 @@ func (m *Model) StoreWriters(id string) []string {
 	}
 	seen := map[string]bool{}
 	for _, e := range m.Edges {
-		if e.Async && m.InSubtree(e.To, id) && !m.InSubtree(e.From, id) {
+		if e.Async && e.To == id && !m.InSubtree(e.From, id) {
 			seen[e.From] = true
 		}
 	}
 	return sortedKeys(seen)
+}
+
+// MirrorItem describes a non-runtime rule or formula mirror relationship between two nodes.
+type MirrorItem struct {
+	Node   string `json:"node"`
+	Reason string `json:"reason"`
+}
+
+// resolveDetailNode resolves a node id written inside a detail line (such as gateway: or mirror:)
+// on declaring. In a mounted file, local ids and bound stubs are tried with declaring's mount
+// prefix first, then as a composed id from the root map.
+func (m *Model) resolveDetailNode(declaring *Node, rawID string) string {
+	rawID = strings.TrimSpace(rawID)
+	if rawID == "" || declaring == nil {
+		return ""
+	}
+	prefix := ""
+	if i := strings.LastIndex(declaring.ID, "."); i >= 0 {
+		prefix = declaring.ID[:i+1]
+		if cand := m.resolve(prefix + rawID); m.Nodes[cand] != nil {
+			return cand
+		}
+	}
+	if cand := m.resolve(rawID); m.Nodes[cand] != nil {
+		return cand
+	}
+	if parent, child, ok := strings.Cut(rawID, "."); ok {
+		pCand, cCand := m.resolve(prefix+parent), m.resolve(prefix+child)
+		if m.Nodes[pCand] == nil {
+			pCand, cCand = m.resolve(parent), m.resolve(child)
+		}
+		if m.Nodes[pCand] != nil && m.Nodes[cCand] != nil && m.InSubtree(cCand, pCand) {
+			return cCand
+		}
+	}
+	return ""
+}
+
+// MirrorsFor returns every node that id declares a `| mirror:` to or that declares a `| mirror:` to id.
+func (m *Model) MirrorsFor(id string) []MirrorItem {
+	seen := map[string]bool{}
+	var out []MirrorItem
+	add := func(node, reason string) {
+		if node == "" || node == id || seen[node] {
+			return
+		}
+		seen[node] = true
+		out = append(out, MirrorItem{Node: node, Reason: reason})
+	}
+	if n := m.Nodes[id]; n != nil {
+		for _, d := range n.Detail {
+			if target, reason, ok := m.parseMirrorDetail(n, d); ok && target != "" {
+				add(target, reason)
+			}
+		}
+	}
+	for _, otherID := range m.Order {
+		if otherID == id {
+			continue
+		}
+		other := m.Nodes[otherID]
+		for _, d := range other.Detail {
+			if target, reason, ok := m.parseMirrorDetail(other, d); ok && target == id {
+				add(otherID, reason)
+			}
+		}
+	}
+	return out
+}
+
+// MirroredBy returns the nodes that declare `| mirror: <id> : <reason>` pointing at id.
+func (m *Model) MirroredBy(id string) []MirrorItem {
+	var out []MirrorItem
+	seen := map[string]bool{}
+	for _, otherID := range m.Order {
+		if otherID == id || seen[otherID] {
+			continue
+		}
+		other := m.Nodes[otherID]
+		for _, d := range other.Detail {
+			if target, reason, ok := m.parseMirrorDetail(other, d); ok && target == id {
+				seen[otherID] = true
+				out = append(out, MirrorItem{Node: otherID, Reason: reason})
+				break
+			}
+		}
+	}
+	return out
+}
+
+func (m *Model) parseMirrorDetail(n *Node, detail string) (target, reason string, ok bool) {
+	if !strings.HasPrefix(detail, "mirror:") {
+		return "", "", false
+	}
+	rest := strings.TrimSpace(detail[len("mirror:"):])
+	rawTarget, rawReason, hasColon := strings.Cut(rest, ":")
+	rawTarget, rawReason = strings.TrimSpace(rawTarget), strings.TrimSpace(rawReason)
+	if !hasColon || rawTarget == "" || rawReason == "" {
+		return "", "", false
+	}
+	return m.resolveDetailNode(n, rawTarget), rawReason, true
 }
 
 // WriteChain traces the deepest upstream data-production chain ending at storeID
