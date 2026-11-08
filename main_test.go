@@ -401,3 +401,94 @@ func TestCheckTouchedAndAcceptGatesCLI(t *testing.T) {
 		t.Fatalf("accept when ready = exit %d, stdout %q, stderr %q", code, out, errOut)
 	}
 }
+
+func TestShowPlannedMultiShowFindRefAndImpactTasksCLI(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "root.smap")
+	src := `system "Shop"
+~ core ledger "Ledger" : money door
+  | unverified: batch throughput
+  @ app/ledger/ledger.ex:12
+biz checkout "Checkout" : order entry
+  @ app/orders/checkout.ex:40
++ biz refund "Refund" : new refund path
+  | open: partial refund rounding
+  @ app/billing/refund.ex
+refund -> ledger : reverse
+checkout -> ledger : post
+`
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tasksPath := filepath.Join(dir, "tasks.md")
+	tasksSrc := "- [~] ledger: [ws-ledger] add reversal entry\n- [ ] refund: [ws-refund] implement refund service\n"
+	if err := os.WriteFile(tasksPath, []byte(tasksSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. find matches @ path:line references (both filename and slash path).
+	for _, q := range []string{"checkout.ex", "app/orders/checkout.ex"} {
+		code, out, errOut := captureRun(t, "find", q, path)
+		if code != 0 || errOut != "" || !strings.Contains(out, "checkout [biz] \"Checkout\" "+path+":5\n  @ app/orders/checkout.ex:40\n") {
+			t.Fatalf("find %q = exit %d, stdout %q, stderr %q", q, code, out, errOut)
+		}
+	}
+
+	// 2. impact --tasks prints file:line, refs, caveats, and tasks for each + and ~ node.
+	code, out, errOut := captureRun(t, "impact", path, "--tasks", tasksPath)
+	if code != 0 || errOut != "" {
+		t.Fatalf("impact --tasks = exit %d, stderr %q", code, errOut)
+	}
+	for _, want := range []string{
+		`~ ledger "Ledger" (` + path + `:2)`,
+		`refs: app/ledger/ledger.ex:12`,
+		`caveat: unverified: batch throughput`,
+		`task: - [~] [ws-ledger] add reversal entry`,
+		`+ refund "Refund" (` + path + `:7)`,
+		`refs: app/billing/refund.ex`,
+		`caveat: open: partial refund rounding`,
+		`task: - [ ] [ws-refund] implement refund service`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("impact --tasks lacks %q:\n%s", want, out)
+		}
+	}
+
+	// 3. show --planned --tasks prints the full Show blocks for all + and ~ nodes with file:line and tasks.
+	code, out, errOut = captureRun(t, "show", "--planned", path, "--tasks", tasksPath)
+	if code != 0 || errOut != "" {
+		t.Fatalf("show --planned --tasks = exit %d, stderr %q", code, errOut)
+	}
+	for _, want := range []string{
+		`~ [core] ledger "Ledger" (` + path + `:2)`,
+		`- [~] [ws-ledger] add reversal entry`,
+		`+ [biz] refund "Refund" (` + path + `:7)`,
+		`- [ ] [ws-refund] implement refund service`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("show --planned --tasks lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, `[biz] checkout "Checkout"`) {
+		t.Errorf("show --planned included unmarked node checkout:\n%s", out)
+	}
+
+	// 4. show accepts multiple node IDs at once (with --tasks), handles 0 planned nodes, and rejects invalid --planned combos.
+	code, out, errOut = captureRun(t, "show", "ledger", "checkout", path, "--tasks", tasksPath)
+	if code != 0 || errOut != "" || !strings.Contains(out, `ledger "Ledger"`) || !strings.Contains(out, `- [~] [ws-ledger] add reversal entry`) || !strings.Contains(out, `checkout "Checkout"`) {
+		t.Fatalf("multi-id show = exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	noPlanPath := filepath.Join(dir, "noplan.smap")
+	if err := os.WriteFile(noPlanPath, []byte("biz checkout \"Checkout\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errOut := captureRun(t, "show", "--planned", noPlanPath); code != 0 || errOut != "" || out != "No planned (+ or ~) nodes.\n" {
+		t.Fatalf("show --planned on unmarked map = exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	if code, _, errOut := captureRun(t, "show", "--planned", "ledger", path); code != 1 || !strings.Contains(errOut, "show --planned takes no node id") {
+		t.Fatalf("show --planned with id = exit %d, stderr %q", code, errOut)
+	}
+	if code, _, errOut := captureRun(t, "outline", "--planned", path); code != 1 || !strings.Contains(errOut, "--planned is only supported by show") {
+		t.Fatalf("outline --planned = exit %d, stderr %q", code, errOut)
+	}
+}

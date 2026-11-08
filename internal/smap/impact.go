@@ -12,6 +12,10 @@ type PlanItem struct {
 	Mark       string   `json:"mark"`
 	Kind       Kind     `json:"kind"`
 	Title      string   `json:"title"`
+	File       string   `json:"file,omitempty"`
+	Line       int      `json:"line,omitempty"`
+	Refs       []string `json:"refs,omitempty"`
+	Caveats    []string `json:"caveats,omitempty"`
 	ReusesCore []string `json:"reusesCore"`
 	DependsBiz []string `json:"dependsBiz"`
 	DependsExt []string `json:"dependsExt"`
@@ -83,6 +87,7 @@ func (m *Model) Impact() Impact {
 			continue
 		}
 		item := PlanItem{ID: id, Mark: n.Mark, Kind: n.Kind, Title: n.Title,
+			File: n.File, Line: n.Line, Refs: append([]string(nil), n.Refs...), Caveats: caveatLines(n),
 			ReusesCore: []string{}, DependsBiz: []string{}, DependsExt: []string{}, Dependents: []string{}, Paths: map[string][]string{}, Flows: []string{}, Notes: []Note{}}
 
 		for _, to := range m.FanOut(id) {
@@ -233,6 +238,12 @@ func verdict(imp Impact) string {
 
 // Text renders the impact as the short report agents read.
 func (imp Impact) Text() string {
+	return imp.TextWithTasks(nil)
+}
+
+// TextWithTasks renders the impact report and, when ownTasks is provided, includes each
+// planned node's tasks from --tasks.
+func (imp Impact) TextWithTasks(ownTasks map[string][]Task) string {
 	var b strings.Builder
 	fmt.Fprintln(&b, imp.Verdict)
 	wired := map[string]bool{}
@@ -244,11 +255,22 @@ func (imp Impact) Text() string {
 		reused[c] = true
 	}
 	for _, it := range imp.Items {
-		fmt.Fprintf(&b, "\n%s %s %q\n", it.Mark, it.ID, it.Title)
+		loc := ""
+		if it.File != "" {
+			loc = fmt.Sprintf(" (%s:%d)", it.File, it.Line)
+		}
+		fmt.Fprintf(&b, "\n%s %s %q%s\n", it.Mark, it.ID, it.Title, loc)
 		list := func(label string, ids []string) {
 			if len(ids) > 0 {
 				fmt.Fprintf(&b, "  %s: %s\n", label, strings.Join(ids, ", "))
 			}
+		}
+		list("refs", it.Refs)
+		for _, c := range it.Caveats {
+			fmt.Fprintf(&b, "  caveat: %s\n", c)
+		}
+		for _, t := range ownTasks[it.ID] {
+			fmt.Fprintf(&b, "  task: - %s %s\n", t.State.Box(), t.Text)
 		}
 		var unchangedCore, plannedCore []string
 		for _, c := range it.ReusesCore {

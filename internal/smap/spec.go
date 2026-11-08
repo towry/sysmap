@@ -58,8 +58,8 @@ ext platform_pg "Postgres" : shared database
   Ids inside a file are prefixed with the mounting node: ml.deploy_svc. While that file is
   written or checked alone they stay local. A file may draw edges to its own nodes and to
   the node it mounts, never to an id inside the mounted file: declare a local ext stub in
-  the child and bind it here. 'sysmap find <word>' searches ids, titles, descriptions and
-  detail lines across the composed map.
+  the child and bind it here. 'sysmap find <word>' searches ids, titles, descriptions,
+  detail lines and @ refs across the composed map.
 
 diagrams
   Each @ ref whose path ends in .mmd or .mermaid loads a Mermaid diagram file. A node may
@@ -72,7 +72,7 @@ diagrams
   URLs are refused. Diagram links and images are not loaded; a URL in a label stays text.
 
 tasks file (--tasks)
-  sysmap serve|build|json|check <map> --tasks <file> joins a Markdown checklist at view
+  sysmap serve|build|json|check|show|impact <map> --tasks <file> joins a Markdown checklist at view
   time. Without --tasks nothing is read or shown; no tasks file is discovered automatically.
   - [ ] refund: write the refund path
   - [~] refund: expose the API
@@ -90,7 +90,7 @@ reading the outline
   ←N     N nodes outside this one depend on it (a container and its child count once)
   ?N     N unverified: or open: caveat lines on this node; see 'sysmap find --caveats'
   (+N below)   N descendants hidden by the depth limit; use 'sysmap show <id>' or -d to see them
-  show <id> reads a node; show <flow> prints a flow's steps with file:line.
+  show <id...> reads node(s); show --planned reads all + and ~ nodes; show <flow> prints a flow's steps with file:line.
 
 planning a change (impact shows up in the page and in 'sysmap impact')
 + biz refund "Refund" : new node, not built yet

@@ -15,11 +15,12 @@ var version = "dev" // set with -ldflags "-X main.version=..."; go install build
 const usage = `sysmap: a system map an agent can maintain and a person can browse.
 
   sysmap outline [file] [-d N] [id]   tree of the system (default depth 2), or of one node
-  sysmap show <id|flow> [file]        zoom into a node, or print a flow's steps
-  sysmap find <query> [file]          search ids, titles, descriptions and detail lines
+  sysmap show <id...|flow> [file]     zoom into node(s), or print a flow's steps
+  sysmap show --planned [file]        zoom into every planned (+ or ~) node in one shot
+  sysmap find <query> [file]          search ids, titles, descriptions, details and @ refs
   sysmap find --caveats [file]        list nodes with unverified: or open: caveats
   sysmap check [file] [--refs] [--touched files]  validate rules, @ refs and touched files
-  sysmap impact [file] [--json]       reach of planned nodes (+ new, ~ changed)
+  sysmap impact [file] [--json]       reach, @ refs, caveats and tasks of + and ~ nodes
   sysmap accept [file]                drop the + and ~ markers in every file once shipped
   sysmap build [file] [-o out.html]   write one shareable HTML file
   sysmap serve [file] [-addr host:port]  show in the browser and follow edits
@@ -33,8 +34,8 @@ A node id is local to its file and may not contain a dot; a mounted node is addr
 then .sysmap/system.smap. --refs resolves @ path[:line] from the nearest ancestor of the
 map file that contains .git, or from the map file's own directory. --touched <files> on
 check warns when a changed code file is not covered by a + or ~ node.
---tasks <file> joins a Markdown checklist for serve, build, json and check; it is never
-read without the flag and never changes the .smap.
+--tasks <file> joins a Markdown checklist for serve, build, json, check, show and impact;
+it is never read without the flag and never changes the .smap.
 `
 
 func main() { os.Exit(run(os.Args[1:])) }
@@ -68,6 +69,7 @@ func run(args []string) int {
 	asJSON := fs.Bool("json", false, "machine-readable output")
 	refs := fs.Bool("refs", false, "verify @ path[:line] references")
 	caveats := fs.Bool("caveats", false, "list nodes with unverified: or open: caveats")
+	planned := fs.Bool("planned", false, "show all planned (+ and ~) nodes")
 	tasks := fs.String("tasks", "", "tasks checklist file")
 	var touched stringListFlag
 	fs.Var(&touched, "touched", "touched code files (comma- or whitespace-separated)")
@@ -75,25 +77,34 @@ func run(args []string) int {
 	if err != nil {
 		return 2
 	}
-	if *tasks != "" && cmd != "serve" && cmd != "build" && cmd != "json" && cmd != "check" {
-		return fail("--tasks is only supported by serve, build, json and check")
+	if *tasks != "" && cmd != "serve" && cmd != "build" && cmd != "json" && cmd != "check" && cmd != "show" && cmd != "impact" {
+		return fail("--tasks is only supported by serve, build, json, check, show and impact")
+	}
+	if *planned && cmd != "show" {
+		return fail("--planned is only supported by show")
 	}
 	if len(touched) > 0 && cmd != "check" {
 		return fail("--touched is only supported by check")
 	}
 
-	// show takes an id first; outline takes an optional id last. Anything that looks like a
-	// file (has a path separator or the .smap suffix) is the file, the other word is the id.
-	// find instead joins its words, so a query may be several words when quoted.
+	// show takes one or more ids (or --planned); outline takes an optional id last. Anything
+	// that looks like a file (has a path separator or the .smap suffix) is the file, except on
+	// find where a path query like app/orders/checkout.ex is a search word unless it ends in .smap.
 	var file, id string
-	var words []string
+	var ids, words []string
 	for _, p := range positional {
+		isMapArg := strings.HasSuffix(p, ".smap") || strings.Contains(p, "/")
+		if cmd == "find" && !*caveats {
+			isMapArg = file == "" && strings.HasSuffix(p, ".smap") && len(positional) > 1
+		}
 		switch {
-		case strings.Contains(p, "/") || strings.HasSuffix(p, ".smap"):
+		case isMapArg && file == "":
 			file = p
 		case cmd == "find":
 			words = append(words, p)
-		case id == "":
+		case cmd == "show" && !isMapArg:
+			ids = append(ids, p)
+		case id == "" && !isMapArg:
 			id = p
 		default:
 			return fail("unexpected argument %q", p)
@@ -108,6 +119,8 @@ func run(args []string) int {
 		} else if query == "" {
 			return fail("find needs a search word")
 		}
+	} else if cmd == "show" && *planned && len(ids) > 0 {
+		return fail("show --planned takes no node id")
 	} else if cmd != "show" && cmd != "outline" && id != "" {
 		file, id = id, ""
 	}
@@ -155,12 +168,14 @@ func run(args []string) int {
 		diags = append(diags, m.CheckTouched(touched)...)
 	}
 	var overlay *smap.TaskOverlay
+	var ownTasks map[string][]smap.Task
 	if *tasks != "" {
 		taskSrc, list, taskDiags, err := smap.LoadTasks(*tasks)
 		if err != nil {
 			return fail("cannot read tasks %s: %v", *tasks, err)
 		}
 		overlay = &smap.TaskOverlay{Source: taskSrc, Tasks: list}
+		ownTasks = m.OwnTasks(list)
 		diags = append(diags, taskDiags...)
 		if cmd == "check" {
 			diags = append(diags, m.CheckTasks(list, *tasks)...)
@@ -182,14 +197,22 @@ func run(args []string) int {
 		}
 		fmt.Print(text)
 	case "show":
-		if id == "" {
-			return fail("show needs a node or flow id")
+		if *planned {
+			fmt.Print(m.ShowPlanned(ownTasks))
+			return 0
 		}
-		text, err := m.Show(id)
-		if err != nil {
-			return fail("%v", err)
+		if len(ids) == 0 {
+			return fail("show needs a node or flow id (or --planned)")
 		}
-		fmt.Print(text)
+		var blocks []string
+		for _, one := range ids {
+			text, err := m.ShowWithTasks(one, ownTasks)
+			if err != nil {
+				return fail("%v", err)
+			}
+			blocks = append(blocks, strings.TrimRight(text, "\n"))
+		}
+		fmt.Println(strings.Join(blocks, "\n\n"))
 	case "find":
 		if *caveats {
 			fmt.Print(m.FindCaveats())
@@ -206,7 +229,7 @@ func run(args []string) int {
 			}
 			return 0
 		}
-		fmt.Print(imp.Text())
+		fmt.Print(imp.TextWithTasks(ownTasks))
 	case "json":
 		fmt.Println(string(m.JSONWithTasks(src, overlay, diags)))
 	case "build":
