@@ -422,13 +422,11 @@ func (m *Model) WriteChain(storeID string) []string {
 		for step := 0; step < 6; step++ {
 			next := m.upstreamProducer(cur, visited)
 			if next == "" {
+				chain = append(m.externalSourcePull(cur, visited), chain...)
 				break
 			}
 			visited[next] = true
 			chain = append([]string{next}, chain...)
-			if m.Nodes[next] != nil && m.Nodes[next].Kind == Ext {
-				break
-			}
 			cur = next
 		}
 		if len(chain) > len(best) {
@@ -468,13 +466,52 @@ func (m *Model) upstreamProducer(id string, visited map[string]bool) string {
 			}
 		}
 	}
-	// 4. Otherwise step to an external data source that id pulls from (e.g. writer -> vendor).
+	return ""
+}
+
+// externalSourcePull traces the terminal external data source that id pulls from,
+// either directly (id -> vendor) or via a biz gateway (id -> rpc_gateway -> vendor).
+func (m *Model) externalSourcePull(id string, visited map[string]bool) []string {
 	for _, e := range m.Edges {
 		if !e.Async && e.From == id && !visited[e.To] && m.Nodes[e.To] != nil && m.Nodes[e.To].Kind == Ext {
-			return e.To
+			return []string{e.To}
 		}
 	}
-	return ""
+	var fallback []string
+	for _, e := range m.Edges {
+		if !e.Async && e.From == id && !visited[e.To] && m.Nodes[e.To] != nil && m.Nodes[e.To].Kind == Biz && len(m.StoreWriters(e.To)) == 0 {
+			for _, re := range m.Edges {
+				if !re.Async && re.From == e.To && !visited[re.To] && m.Nodes[re.To] != nil && m.Nodes[re.To].Kind == Ext {
+					if m.declaresGateway(m.Nodes[re.To], e.To) {
+						return []string{re.To, e.To}
+					}
+					if len(fallback) == 0 {
+						fallback = []string{re.To, e.To}
+					}
+				}
+			}
+		}
+	}
+	return fallback
+}
+
+func (m *Model) declaresGateway(target *Node, gwID string) bool {
+	if target == nil {
+		return false
+	}
+	for _, detail := range target.Detail {
+		if !strings.HasPrefix(detail, "gateway:") {
+			continue
+		}
+		for _, tok := range strings.FieldsFunc(detail[len("gateway:"):], func(r rune) bool {
+			return r == ',' || r == ' ' || r == '\t'
+		}) {
+			if gw := m.resolveDetailNode(target, tok); gw != "" && (m.InSubtree(gwID, gw) || m.InSubtree(gw, gwID)) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // NodeStoreJoin returns the StoreJoin for consumer id when id synchronously reads two or more
