@@ -16,6 +16,18 @@ const (
 	TaskDone  TaskState = "done"
 )
 
+// Box formats the checkbox marker for CLI output.
+func (s TaskState) Box() string {
+	switch s {
+	case TaskDoing:
+		return "[~]"
+	case TaskDone:
+		return "[x]"
+	default:
+		return "[ ]"
+	}
+}
+
 // Task is one line of a Markdown checklist joined at view time, never stored in the .smap.
 type Task struct {
 	Node  string

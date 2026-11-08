@@ -151,6 +151,11 @@ func where(file string, line int) string {
 // Show prints everything about one node: the zoomed-in view. An id that a bind removed
 // still resolves, and a flow id prints that flow's steps. A node wins when both share an id.
 func (m *Model) Show(id string) (string, error) {
+	return m.ShowWithTasks(id, nil)
+}
+
+// ShowWithTasks is Show plus any tasks attached to the node from --tasks.
+func (m *Model) ShowWithTasks(id string, ownTasks map[string][]Task) (string, error) {
 	id = m.resolve(id)
 	n := m.Nodes[id]
 	f := m.flowByID(id)
@@ -162,7 +167,7 @@ func (m *Model) Show(id string) (string, error) {
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s[%s] %s %q", m.mark(n), n.Kind, n.ID, n.Title)
-	if len(m.Files) > 1 {
+	if n.File != "" {
 		fmt.Fprintf(&b, " (%s)", where(n.File, n.Line))
 	}
 	b.WriteString("\n")
@@ -180,6 +185,12 @@ func (m *Model) Show(id string) (string, error) {
 	}
 	for _, r := range n.Refs {
 		fmt.Fprintf(&b, "  @ %s\n", r)
+	}
+	if ts := ownTasks[id]; len(ts) > 0 {
+		b.WriteString("tasks:\n")
+		for _, t := range ts {
+			fmt.Fprintf(&b, "  - %s %s\n", t.State.Box(), t.Text)
+		}
 	}
 	if len(n.Binds) > 0 {
 		b.WriteString("binds:\n")
@@ -264,9 +275,26 @@ func (m *Model) showFlow(f *Flow) string {
 	return b.String()
 }
 
-// Find lists every node whose id, title, description or detail line contains query,
+// ShowPlanned prints the full ShowWithTasks block for every planned (+ or ~) node in order.
+func (m *Model) ShowPlanned(ownTasks map[string][]Task) string {
+	var blocks []string
+	for _, id := range m.Order {
+		if m.Nodes[id].Mark == "" {
+			continue
+		}
+		if text, err := m.ShowWithTasks(id, ownTasks); err == nil {
+			blocks = append(blocks, strings.TrimRight(text, "\n"))
+		}
+	}
+	if len(blocks) == 0 {
+		return "No planned (+ or ~) nodes.\n"
+	}
+	return strings.Join(blocks, "\n\n") + "\n"
+}
+
+// Find lists every node whose id, title, description, detail line or @ reference contains query,
 // ignoring case: the qualified id, kind, title and where it is declared, one per line.
-// The first matching description, detail or title follows, clipped around the match.
+// The first matching description, detail, @ reference or title follows, clipped around the match.
 func (m *Model) Find(query string) string {
 	q := strings.ToLower(query)
 	var b strings.Builder
@@ -277,6 +305,9 @@ func (m *Model) Find(query string) string {
 			strings.Contains(strings.ToLower(n.Desc), q)
 		for _, d := range n.Detail {
 			match = match || strings.Contains(strings.ToLower(d), q)
+		}
+		for _, r := range n.Refs {
+			match = match || strings.Contains(strings.ToLower(r), q)
 		}
 		if !match {
 			continue
@@ -291,6 +322,14 @@ func (m *Model) Find(query string) string {
 				if strings.Contains(strings.ToLower(d), q) {
 					snippet = "  | " + clipAround(d, query, 100)
 					break
+				}
+			}
+			if snippet == "" {
+				for _, r := range n.Refs {
+					if strings.Contains(strings.ToLower(r), q) {
+						snippet = "  @ " + clipAround(r, query, 100)
+						break
+					}
 				}
 			}
 			if snippet == "" && strings.Contains(strings.ToLower(n.Title), q) {
@@ -397,7 +436,7 @@ func (m *Model) writeEdges(b *strings.Builder, label string, reverse bool, id st
 		}
 		arrow := map[[2]bool]string{{false, false}: "->", {false, true}: "~>", {true, false}: "<-", {true, true}: "<~"}[[2]bool{reverse, e.Async}]
 		line := fmt.Sprintf("  %s %s [%s]", arrow, other, m.Nodes[other].Kind)
-		if len(m.Files) > 1 {
+		if e.File != "" {
 			line += " (" + where(e.File, e.Line) + ")"
 		}
 		if inner := m.insideEnd(e, id); inner != "" {
