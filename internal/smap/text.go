@@ -229,6 +229,12 @@ func (m *Model) ShowWithTasks(id string, ownTasks map[string][]Task) (string, er
 	} else if chain := m.WriteChain(id); len(chain) > 0 {
 		fmt.Fprintf(&b, "write chain: %s\n", strings.Join(chain, " -> "))
 	}
+	if mirrors := m.MirroredBy(id); len(mirrors) > 0 {
+		b.WriteString("mirrored by:\n")
+		for _, mr := range mirrors {
+			fmt.Fprintf(&b, "  %s : %s\n", mr.Node, mr.Reason)
+		}
+	}
 	var inFlows []string
 	for _, f := range m.Flows {
 		for _, s := range f.Steps {

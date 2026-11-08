@@ -8,18 +8,20 @@ import (
 
 // PlanItem is what one planned node (+ new, ~ changed) touches.
 type PlanItem struct {
-	ID         string   `json:"id"`
-	Mark       string   `json:"mark"`
-	Kind       Kind     `json:"kind"`
-	Title      string   `json:"title"`
-	File       string   `json:"file,omitempty"`
-	Line       int      `json:"line,omitempty"`
-	Refs       []string `json:"refs,omitempty"`
-	Caveats    []string `json:"caveats,omitempty"`
-	ReusesCore []string `json:"reusesCore"`
-	DependsBiz []string `json:"dependsBiz"`
-	DependsExt []string `json:"dependsExt"`
-	Dependents []string `json:"dependents"`
+	ID         string            `json:"id"`
+	Mark       string            `json:"mark"`
+	Kind       Kind              `json:"kind"`
+	Title      string            `json:"title"`
+	File       string            `json:"file,omitempty"`
+	Line       int               `json:"line,omitempty"`
+	Refs       []string          `json:"refs,omitempty"`
+	Caveats    []string          `json:"caveats,omitempty"`
+	Mirrors    []MirrorItem      `json:"mirrors,omitempty"`
+	Scopes     map[string]string `json:"scopes,omitempty"`
+	ReusesCore []string          `json:"reusesCore"`
+	DependsBiz []string          `json:"dependsBiz"`
+	DependsExt []string          `json:"dependsExt"`
+	Dependents []string          `json:"dependents"`
 	// Paths gives, for each existing dependent, the chain from it to this node, so a viewer can
 	// say who a node is affected by and through which nodes: ["checkout","payment","ledger"].
 	Paths map[string][]string `json:"paths"`
@@ -87,13 +89,32 @@ func (m *Model) Impact() Impact {
 			continue
 		}
 		item := PlanItem{ID: id, Mark: n.Mark, Kind: n.Kind, Title: n.Title,
-			File: n.File, Line: n.Line, Refs: append([]string(nil), n.Refs...), Caveats: caveatLines(n),
+			File: n.File, Line: n.Line, Refs: append([]string(nil), n.Refs...), Caveats: caveatLines(n), Mirrors: m.MirrorsFor(id),
 			ReusesCore: []string{}, DependsBiz: []string{}, DependsExt: []string{}, Dependents: []string{}, Paths: map[string][]string{}, Flows: []string{}, Notes: []Note{}}
 
-		for _, to := range m.FanOut(id) {
+		paths := m.DependentPaths(id)
+		depSet := map[string]bool{}
+		for _, d := range m.Dependents(id) {
+			if m.Nodes[d].Mark == "" {
+				depSet[d] = true
+				item.Dependents = append(item.Dependents, d)
+				item.Paths[d] = paths[d]
+				if sc := DetailValue(m.Nodes[d], "scope:"); sc != "" {
+					if item.Scopes == nil {
+						item.Scopes = map[string]string{}
+					}
+					item.Scopes[d] = sc
+				}
+			}
+		}
+
+		fanOut := m.FanOut(id)
+		for _, to := range fanOut {
 			switch m.Nodes[to].Kind {
 			case Core:
-				item.ReusesCore = append(item.ReusesCore, to)
+				if !depSet[to] {
+					item.ReusesCore = append(item.ReusesCore, to)
+				}
 			case Biz:
 				item.DependsBiz = append(item.DependsBiz, to)
 				if area := m.Area(to); area != m.Area(id) {
@@ -101,13 +122,6 @@ func (m *Model) Impact() Impact {
 				}
 			default:
 				item.DependsExt = append(item.DependsExt, to)
-			}
-		}
-		paths := m.DependentPaths(id)
-		for _, d := range m.Dependents(id) {
-			if m.Nodes[d].Mark == "" {
-				item.Dependents = append(item.Dependents, d)
-				item.Paths[d] = paths[d]
 			}
 		}
 		for _, d := range item.Dependents {
@@ -131,7 +145,7 @@ func (m *Model) Impact() Impact {
 				}
 			}
 		}
-		if n.Mark == "+" && len(item.ReusesCore)+len(item.DependsBiz)+len(item.DependsExt) == 0 {
+		if n.Mark == "+" && len(fanOut) == 0 {
 			item.Notes = append(item.Notes, Note{Code: "no-dependency"})
 		}
 
@@ -170,10 +184,14 @@ func (m *Model) touches(set map[string]bool, id string) bool {
 
 // summarize fills imp.Summary from the plan items.
 func (m *Model) summarize(imp *Impact) {
+	affected := map[string]bool{}
+	for _, d := range imp.Affected {
+		affected[d] = true
+	}
 	reused := map[string]bool{}
 	for _, it := range imp.Items {
 		for _, c := range it.ReusesCore {
-			if m.Nodes[c] != nil && m.Nodes[c].Mark == "" {
+			if m.Nodes[c] != nil && m.Nodes[c].Mark == "" && !affected[c] {
 				reused[c] = true
 			}
 		}
@@ -304,12 +322,22 @@ func (imp Impact) TextWithTasks(ownTasks map[string][]Task) string {
 			if len(toInspect) > 0 {
 				fmt.Fprintf(&b, "  existing dependents to inspect (%d):\n", len(toInspect))
 				for _, d := range toInspect {
+					scopeSuffix := ""
+					if sc := it.Scopes[d]; sc != "" {
+						scopeSuffix = fmt.Sprintf(" [scope: %s]", sc)
+					}
 					if p := it.Paths[d]; len(p) > 2 {
-						fmt.Fprintf(&b, "    %s (via %s)\n", d, strings.Join(p[1:len(p)-1], " > "))
+						fmt.Fprintf(&b, "    %s (via %s)%s\n", d, strings.Join(p[1:len(p)-1], " > "), scopeSuffix)
 					} else {
-						fmt.Fprintf(&b, "    %s\n", d)
+						fmt.Fprintf(&b, "    %s%s\n", d, scopeSuffix)
 					}
 				}
+			}
+		}
+		if len(it.Mirrors) > 0 {
+			fmt.Fprintf(&b, "  mirrors to sync (%d):\n", len(it.Mirrors))
+			for _, mr := range it.Mirrors {
+				fmt.Fprintf(&b, "    %s (%s)\n", mr.Node, mr.Reason)
 			}
 		}
 		for _, n := range it.Notes {

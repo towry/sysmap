@@ -1472,6 +1472,153 @@ input_loader -> bar_store : bars
 	_ = loadClean(t, root)
 }
 
+func TestStoreWritersTargetsExactNodeNotParentContainer(t *testing.T) {
+	m := mustParse(t, `system "Containers"
+core batch "Batch"
+  core snapshot "Snapshot"
+biz pub "Publisher"
+pub ~> snapshot : write child
+`)
+	if got := m.StoreWriters("batch"); len(got) != 0 {
+		t.Fatalf("StoreWriters(batch) = %v, want none when only child snapshot is written", got)
+	}
+	if got := strings.Join(m.StoreWriters("snapshot"), ","); got != "pub" {
+		t.Fatalf("StoreWriters(snapshot) = %q, want pub", got)
+	}
+
+	m2 := mustParse(t, `system "Containers"
+core batch "Batch"
+  core snapshot "Snapshot"
+biz pub "Publisher"
+biz direct "Direct"
+ext vendor "Vendor"
+pub -> vendor
+pub ~> snapshot : write child
+direct ~> batch : write parent
+`)
+	if got := strings.Join(m2.WriteChain("batch"), ">"); got != "direct>batch" {
+		t.Fatalf("WriteChain(batch) = %q, want direct>batch (not child snapshot's writer)", got)
+	}
+}
+
+func TestStoreImpactIncludesFedStoresExcludesFromReusedAndSkipsSiblingWriters(t *testing.T) {
+	m := mustParse(t, `system "Pipeline"
+~ biz w "Writer"
+biz w2 "Sibling Writer"
+core s "Catalog Store"
+  | scope: weekly Saturday 21:00
+biz r "Reader"
+core s2 "Derived Store"
+biz r2 "Downstream Reader"
+core events "Event Bus"
+
+w ~> s : sync
+w2 ~> s : backup sync
+r -> s : read catalog
+r ~> s2 : write bars
+r2 -> s2 : read bars
+r2 ~> events : emit event
+`)
+	imp := m.Impact()
+	if got := strings.Join(imp.Summary.Inspect, ","); got != "r,r2,s,s2" {
+		t.Fatalf("Inspect = %q, want r,r2,s,s2 (including s and s2, excluding sibling w2 and readerless events)", got)
+	}
+	if len(imp.Summary.Reused) != 0 || len(imp.Items[0].ReusesCore) != 0 {
+		t.Fatalf("impacted store s must not be listed as reused unchanged: Reused=%v ReusesCore=%v", imp.Summary.Reused, imp.Items[0].ReusesCore)
+	}
+	txt := imp.Text()
+	if !strings.Contains(txt, "s [scope: weekly Saturday 21:00]") {
+		t.Fatalf("impact text lacks store scope reminder:\n%s", txt)
+	}
+}
+
+func TestGatewayBoundaryAcrossMountedFilesAndStubs(t *testing.T) {
+	dir := t.TempDir()
+	plat := writeMapFile(t, dir, "platform.smap", `biz rpc_gateway "RPC Gateway"
+ext vendor "Vendor"
+rpc_gateway -> vendor : allowed
+`)
+	ml := writeMapFile(t, dir, "ml.smap", `biz input "Input"
+ext vendor "Vendor"
+  | gateway: input
+input -> vendor : bypass
+`)
+	root := writeMapFile(t, dir, "root.smap", `core platform "Platform"
+  mount platform.smap
+  bind vendor = vendor
+core ml "ML"
+  mount ml.smap
+  bind vendor = vendor
+ext vendor "Vendor"
+  | gateway: platform.rpc_gateway
+`)
+	_, diags := loadModel(t, root)
+	bypass := diagWith(diags, `bypasses gateway [platform.rpc_gateway]`)
+	if bypass == nil || bypass.Level != "warn" || bypass.File != ml || bypass.Line != 4 {
+		t.Fatalf("expected gateway bypass warning on %s:4, got %+v (all diags: %+v)", ml, bypass, diags)
+	}
+	stubWarn := diagWith(diags, `on bound ext stub "vendor" is ignored after bind`)
+	if stubWarn == nil || stubWarn.Level != "warn" || stubWarn.File != ml || stubWarn.Line != 3 {
+		t.Fatalf("expected stub gateway warning on %s:3, got %+v (all diags: %+v)", ml, stubWarn, diags)
+	}
+	for _, d := range diags {
+		if d.File == plat {
+			t.Fatalf("gateway node in platform.smap must not warn: %+v", d)
+		}
+	}
+
+	_, badDiags := Parse("ext v \"V\"\n  | gateway: ghost\n")
+	if len(badDiags) != 0 {
+		t.Fatalf("parse diags = %+v", badDiags)
+	}
+	m, _ := Parse("ext v \"V\"\n  | gateway: ghost\n")
+	if d := diagWith(m.Check(), `gateway: on "v" refers to unknown node "ghost"`); d == nil || d.Level != "error" {
+		t.Fatalf("expected unknown gateway error, got %+v", m.Check())
+	}
+}
+
+func TestMirrorContractSymmetricImpactAndShow(t *testing.T) {
+	src := `system "Mirrors"
+biz rule_owner "Rule Owner"
+biz projector "Projector"
+  | mirror: rule_owner : golden fixture cases.json
+`
+	m := mustParse(t, strings.Replace(src, "biz rule_owner", "~ biz rule_owner", 1))
+	show, err := m.Show("rule_owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(show, "mirrored by:\n  projector : golden fixture cases.json\n") {
+		t.Fatalf("Show(rule_owner) lacks mirrored by:\n%s", show)
+	}
+	imp := m.Impact()
+	if len(imp.Items[0].Paths) != 0 {
+		t.Fatalf("mirror must not inject fake runtime paths into Paths: %+v", imp.Items[0].Paths)
+	}
+	if txt := imp.Text(); !strings.Contains(txt, "mirrors to sync (1):\n    projector (golden fixture cases.json)\n") {
+		t.Fatalf("Impact on ~ rule_owner lacks mirrors to sync:\n%s", txt)
+	}
+
+	// Symmetric: editing ~ projector also reminds to sync with rule_owner.
+	m2 := mustParse(t, strings.Replace(src, "biz projector", "~ biz projector", 1))
+	if txt := m2.Impact().Text(); !strings.Contains(txt, "mirrors to sync (1):\n    rule_owner (golden fixture cases.json)\n") {
+		t.Fatalf("Impact on ~ projector lacks symmetric mirrors to sync:\n%s", txt)
+	}
+
+	// Validation: malformed mirror warns; unknown target or self-mirror errors.
+	mBad, _ := Parse("biz a \"A\"\n  | mirror: only_target\n  | mirror: ghost : reason\n  | mirror: a : self\n")
+	diags := mBad.Check()
+	if d := diagWith(diags, "malformed mirror: line"); d == nil || d.Level != "warn" {
+		t.Fatalf("expected malformed mirror warning in %+v", diags)
+	}
+	if d := diagWith(diags, `refers to unknown node "ghost"`); d == nil || d.Level != "error" {
+		t.Fatalf("expected unknown mirror target error in %+v", diags)
+	}
+	if d := diagWith(diags, `cannot mirror itself`); d == nil || d.Level != "error" {
+		t.Fatalf("expected self-mirror error in %+v", diags)
+	}
+}
+
 // --- containment and dependency-cycle warnings ---
 
 func cycleWarnings(diags []Diag) []Diag {

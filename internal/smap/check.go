@@ -14,9 +14,14 @@ import (
 
 // Check validates references and applies the boundary rules: a shared (core) node
 // must not depend on or contain business code, dependencies must not form cycles,
-// and a node that joins independently fed shared stores must declare scope:/join:.
+// a node that joins independently fed shared stores must declare scope:/join:,
+// and declared gateway: and mirror: contracts must hold.
 func (m *Model) Check() []Diag {
-	return append(append(append(m.checkLocal(), m.checkFlows()...), m.checkCycles()...), m.checkStoreJoins()...)
+	diags := append(append(m.checkLocal(), m.checkFlows()...), m.checkCycles()...)
+	diags = append(diags, m.checkStoreJoins()...)
+	diags = append(diags, m.checkGateways()...)
+	diags = append(diags, m.checkMirrors()...)
+	return diags
 }
 
 // checkLocal validates everything that can be decided file by file. Load runs it for
@@ -226,6 +231,127 @@ func (m *Model) checkStoreJoins() []Diag {
 			Level: "warn",
 			Msg:   fmt.Sprintf("node %q joins multiple fed stores [%s]; declare %s", id, strings.Join(summaries, "; "), strings.Join(need, " and ")),
 		})
+	}
+	return diags
+}
+
+// checkGateways validates `| gateway: <node[, node...]>` declarations on the composed model.
+// Every edge into a node with a gateway declaration must originate from inside one of the
+// declared gateway subtrees (or an ancestor container summarizing that gateway).
+func (m *Model) checkGateways() []Diag {
+	var diags []Diag
+	for _, id := range m.Order {
+		n := m.Nodes[id]
+		var gateways []string
+		for i, detail := range n.Detail {
+			if !strings.HasPrefix(detail, "gateway:") {
+				continue
+			}
+			line := n.Line
+			if i < len(n.DetailLines) {
+				line = n.DetailLines[i]
+			}
+			tokens := strings.FieldsFunc(detail[len("gateway:"):], func(r rune) bool {
+				return r == ',' || unicode.IsSpace(r)
+			})
+			if len(tokens) == 0 {
+				diags = append(diags, Diag{
+					File:  n.File,
+					Line:  line,
+					Level: "warn",
+					Msg:   fmt.Sprintf("empty gateway: declaration on %q; list at least one gateway node id", id),
+				})
+				continue
+			}
+			for _, tok := range tokens {
+				gw := m.resolveDetailNode(n, tok)
+				if gw == "" {
+					diags = append(diags, Diag{
+						File:  n.File,
+						Line:  line,
+						Level: "error",
+						Msg:   fmt.Sprintf("gateway: on %q refers to unknown node %q", id, tok),
+					})
+					continue
+				}
+				gateways = append(gateways, gw)
+			}
+		}
+		if len(gateways) == 0 {
+			continue
+		}
+		for _, e := range m.Edges {
+			if !m.InSubtree(e.To, id) || m.InSubtree(e.From, id) {
+				continue
+			}
+			allowed := false
+			for _, gw := range gateways {
+				if m.InSubtree(e.From, gw) || m.InSubtree(gw, e.From) {
+					allowed = true
+					break
+				}
+			}
+			if !allowed {
+				arrow := "->"
+				if e.Async {
+					arrow = "~>"
+				}
+				diags = append(diags, Diag{
+					File:  e.File,
+					Line:  e.Line,
+					Level: "warn",
+					Msg:   fmt.Sprintf("edge \"%s %s %s\" bypasses gateway [%s] declared on %q", e.From, arrow, e.To, strings.Join(gateways, ", "), id),
+				})
+			}
+		}
+	}
+	return diags
+}
+
+// checkMirrors validates `| mirror: <node-id> : <reason>` declarations on the composed model.
+func (m *Model) checkMirrors() []Diag {
+	var diags []Diag
+	for _, id := range m.Order {
+		n := m.Nodes[id]
+		for i, detail := range n.Detail {
+			if !strings.HasPrefix(detail, "mirror:") {
+				continue
+			}
+			line := n.Line
+			if i < len(n.DetailLines) {
+				line = n.DetailLines[i]
+			}
+			rest := strings.TrimSpace(detail[len("mirror:"):])
+			rawTarget, reason, ok := strings.Cut(rest, ":")
+			rawTarget, reason = strings.TrimSpace(rawTarget), strings.TrimSpace(reason)
+			if !ok || rawTarget == "" || reason == "" {
+				diags = append(diags, Diag{
+					File:  n.File,
+					Line:  line,
+					Level: "warn",
+					Msg:   fmt.Sprintf("malformed mirror: line on %q; expected \"| mirror: <node-id> : <reason>\"", id),
+				})
+				continue
+			}
+			target := m.resolveDetailNode(n, rawTarget)
+			if target == "" {
+				diags = append(diags, Diag{
+					File:  n.File,
+					Line:  line,
+					Level: "error",
+					Msg:   fmt.Sprintf("mirror: on %q refers to unknown node %q", id, rawTarget),
+				})
+				continue
+			}
+			if target == id {
+				diags = append(diags, Diag{
+					File:  n.File,
+					Line:  line,
+					Level: "error",
+					Msg:   fmt.Sprintf("node %q cannot mirror itself", id),
+				})
+			}
+		}
 	}
 	return diags
 }

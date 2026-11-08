@@ -343,6 +343,15 @@ func (l *loader) bind(m *Model, n *Node, rewired map[int]bool) {
 				}
 			}
 		}
+		for di, d := range stub.Detail {
+			if strings.HasPrefix(d, "gateway:") || strings.HasPrefix(d, "mirror:") {
+				line := stub.Line
+				if di < len(stub.DetailLines) {
+					line = stub.DetailLines[di]
+				}
+				l.add(stub.File, line, "warn", "detail %q on bound ext stub %q is ignored after bind; declare it on target %q instead", d, b.Stub, target)
+			}
+		}
 		m.Alias[stubID] = target
 		m.remove(stubID)
 		// An ext container that only held bound stubs has nothing left to show.
