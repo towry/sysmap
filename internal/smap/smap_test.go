@@ -2311,3 +2311,60 @@ func TestInvalidFileVersionDeclarations(t *testing.T) {
 		}
 	}
 }
+
+func TestWriteChainStepsThroughGatewayToExternalSource(t *testing.T) {
+	m, diags := Parse(`ext db_engine "DB Engine"
+ext vendor_api "Vendor API"
+  | gateway: rpc_gateway
+biz rpc_gateway "RPC Gateway"
+biz order_ingest "Order Ingest"
+core order_store "Order Store"
+  | scope: daily settled orders
+biz catalog_sync "Catalog Sync"
+core catalog_store "Catalog Store"
+  | scope: weekly active skus
+biz shipment_pool "Shipment Pool"
+biz shipment_writer "Shipment Writer"
+core shipment_store "Shipment Store"
+  | scope: daily shipments for active skus
+biz reconciler "Reconciler"
+  | join: intersects order_store with shipment_store by sku
+
+rpc_gateway -> db_engine : reads state
+rpc_gateway -> vendor_api : pulls records
+order_ingest -> rpc_gateway : fetches orders
+order_ingest ~> order_store : writes orders
+catalog_sync -> rpc_gateway : fetches skus
+catalog_sync ~> catalog_store : writes skus
+shipment_pool -> catalog_store : reads skus
+shipment_pool -> rpc_gateway : audits skus
+shipment_pool -> shipment_writer : dispatches pool
+shipment_writer -> rpc_gateway : fetches shipments
+shipment_writer ~> shipment_store : writes shipments
+reconciler -> order_store : reads orders
+reconciler -> shipment_store : reads shipments
+`)
+	if len(diags) > 0 {
+		t.Fatalf("unexpected diagnostics: %v", diags)
+	}
+	if got := strings.Join(m.WriteChain("order_store"), " -> "); got != "vendor_api -> rpc_gateway -> order_ingest -> order_store" {
+		t.Fatalf("order_store write chain = %q", got)
+	}
+	if got := strings.Join(m.WriteChain("shipment_store"), " -> "); got != "vendor_api -> rpc_gateway -> catalog_sync -> catalog_store -> shipment_pool -> shipment_writer -> shipment_store" {
+		t.Fatalf("shipment_store write chain = %q", got)
+	}
+	showOut, err := m.Show("reconciler")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(showOut, "order_store : vendor_api -> rpc_gateway -> order_ingest -> order_store") {
+		t.Fatalf("show reconciler missing gateway write chain:\n%s", showOut)
+	}
+	storeOut, err := m.Show("order_store")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(storeOut, "write chain: vendor_api -> rpc_gateway -> order_ingest -> order_store") {
+		t.Fatalf("show order_store missing gateway write chain:\n%s", storeOut)
+	}
+}
