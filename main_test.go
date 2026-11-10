@@ -275,6 +275,29 @@ func TestRunPrintsOnlyAWarningSummaryOutsideCheck(t *testing.T) {
 		t.Fatalf("outline stderr = %q", errOut)
 	}
 
+	// --no-convergence turns the section off; without it, outline prints it.
+	code, out, errOut = captureRun(t, "outline", "--no-convergence", path)
+	if code != 0 || strings.Contains(out, "convergence:") {
+		t.Fatalf("outline --no-convergence = exit %d, stdout %q", code, out)
+	}
+	if errOut != "note: 1 warning (run 'sysmap check' to see them)\n" {
+		t.Fatalf("outline --no-convergence stderr = %q", errOut)
+	}
+	// Default stays on: a hub-less map still lets outline exit 0, but the
+	// --no-convergence gate is the only difference.
+	code, out, errOut = captureRun(t, "outline", path)
+	if code != 0 || strings.Contains(out, "convergence:") {
+		t.Fatalf("outline default = exit %d, stdout %q", code, out)
+	}
+	// Default on: a map with a hub prints the section.
+	hub := filepath.Join(dir, "hub.smap")
+	if err := os.WriteFile(hub, []byte("biz a\nbiz b\ncore hub\na -> hub\nb -> hub\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, _ := captureRun(t, "outline", hub); code != 0 || !strings.Contains(out, "convergence:") {
+		t.Fatalf("outline default with hub = exit %d, stdout %q", code, out)
+	}
+
 	code, out, errOut = captureRun(t, "check", path)
 	if code != 0 {
 		t.Fatalf("check exit = %d", code)

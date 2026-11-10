@@ -23,6 +23,10 @@ checkout -> order_store : save order
 invoice -> order_store : read model
   | access: read
 checkout -> ledger : post entry      (-> call, ~> async; arrows carry transport only)
+  Edge labels name the data or fact the edge carries; a node that processes data
+  states its processing rule in its description. Convergence in outline shows
+  which facts have several sources or several writers; labels left blank stay
+  visible as a bare arrow.
 
 flow checkout "Checkout" : optional note
   | open: which queue carries the order event
@@ -171,7 +175,23 @@ flow checkout "Checkout" : optional note
 reading the outline
   ←N     N nodes outside this one depend on it (a container and its child count once)
   ?N     N unverified: or open: caveat lines on this node; see 'sysmap find --caveats'
+  (nodes)  no edge in this node's subtree, and the node appears in no flow step;
+           the node has no neighbours in the map; --no-convergence turns this off too
   (+N below)   N descendants hidden by the depth limit; use 'sysmap show <id>' or -d to see them
+  With Convergence on (default; --no-convergence turns it off), outline adds a
+  'convergence:' section between the tree and the flows: visible nodes with
+  ←N, N >= 2, + their in-edges and (when present) out-edges, in the same
+  '<- source : label' / '<~ source : label' / '-> target : label' /
+  '~> target : label' form show uses, minus source kind, file:line and
+  '/@ detail. Row count need not equal N: a container and a child feeding the
+  same hub count once in ←N, and an edge carried by a nested hub is listed
+  under that inner hub only. Nested hubs dedup by innermost: when a hub is
+  inside another printed hub, edges reached through it list only under the
+  innermost one. Read it to spot facts with several
+  sources or several writers; a hub with no out-edge line has no out-going
+  neighbours in this view (in format 2 a '~>' edge's read or write role comes
+  from access:, not the arrow).
+  'sysmap outline -d N' limits it to the visible nodes at that depth.
   show <id...> reads node(s); show --planned reads all +, ~ and - nodes; show <flow>
   prints a flow's steps with file:line.
 

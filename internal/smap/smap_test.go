@@ -998,6 +998,196 @@ func TestVersionHashCoversMountedFiles(t *testing.T) {
 	}
 }
 
+func TestOutlineConvergenceListsHubsAndIsolatedNodes(t *testing.T) {
+	// Fictional model from AGENTS.md: two writers to one store, a fan-in
+	// hub with out-edges, an isolated node, and a container hub whose
+	// children own the edges.
+	m := mustParse(t, `system "Fictional"
+core shared "Shared"
+  core store "Store"
+biz a "A"
+biz b "B"
+biz lonely "Lonely"
+a -> store : write
+b -> store : write
+a -> shared : read
+b -> shared : read
+shared -> a : call
+`)
+	out, err := m.OutlineWithOptions("", 2, OutlineOptions{Convergence: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "convergence:\n") {
+		t.Fatalf("convergence missing:\n%s", out)
+	}
+	// Hub header agrees with the tree's <-N; lines use the show edge form.
+	for _, want := range []string{
+		`[core] shared ←2`,
+		`[core] store ←2`,
+		"<- a : write",
+		"<- b : write",
+		"-> a : call",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("outline convergence lacks %q:\n%s", want, out)
+		}
+	}
+	if !strings.Contains(out, `[biz] lonely "Lonely" (nodes)`) {
+		t.Fatalf("isolated node lacks (nodes):\n%s", out)
+	}
+	// Convergence off: no section and no (nodes) marker anywhere.
+	plain, err := m.OutlineWithOptions("", 2, OutlineOptions{Convergence: false})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(plain, "convergence:") || strings.Contains(plain, "(nodes)") {
+		t.Fatalf("zero-value outline must stay historical:\n%s", plain)
+	}
+	// Depth limits the section: at -d 1 only the visible root hub appears.
+	deep, err := m.OutlineWithOptions("", 1, OutlineOptions{Convergence: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(deep, "convergence:") || strings.Contains(deep, "[core] store") {
+		t.Fatalf("depth-1 convergence should list only visible hubs:\n%s", deep)
+	}
+}
+
+func TestOutlineConvergenceContainerHubUsesVia(t *testing.T) {
+	// An edge to a hidden child reaches its visible container hub under
+	// "(via inner)" — one line, not a repeat per child.
+	m := mustParse(t, `system "Fictional"
+core area "Area"
+  core child "Child"
+biz caller "Caller"
+biz other "Other"
+caller -> child : read
+other -> child : read
+`)
+	out, err := m.OutlineWithOptions("", 1, OutlineOptions{Convergence: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"[core] area ←2", " (via child) : read"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("container hub lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Count(out, " : read") != 2 {
+		t.Fatalf("child edge repeated under one hub:\n%s", out)
+	}
+
+	// Both hubs printed: the edge belongs to the innermost one only.
+	deep, err := m.OutlineWithOptions("", 2, OutlineOptions{Convergence: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(deep, "(via child)") {
+		t.Fatalf("nested hubs must not repeat the edge on the outer hub:\n%s", deep)
+	}
+	if strings.Count(deep, " : read") != 2 || !strings.Contains(deep, "[core] child ←2") {
+		t.Fatalf("nested hubs must carry each edge once on the inner hub:\n%s", deep)
+	}
+
+	// Scoped view: asking for the inner hub prints its own edges; the outer
+	// container is not in this outline and must not compete for them.
+	scoped, err := m.OutlineWithOptions("child", 2, OutlineOptions{Convergence: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(scoped, "[core] child ←2") || strings.Contains(scoped, "[core] area") ||
+		strings.Contains(scoped, "(via") {
+		t.Fatalf("scoped outline of the inner hub:\n%s", scoped)
+	}
+
+	// Identical source, arrow and label collapse to one row.
+	dup := mustParse(t, `system "Fictional"
+core hub "Hub"
+biz a "A"
+biz b "B"
+a -> hub : same
+a -> hub : same
+b -> hub : same
+`)
+	rows, err := dup.OutlineWithOptions("", 2, OutlineOptions{Convergence: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(rows, "<- a : same") != 1 || strings.Count(rows, "<- b : same") != 1 {
+		t.Fatalf("identical rows must collapse:\n%s", rows)
+	}
+}
+
+func TestOutlineConvergenceNestedHubKeepsOutEdges(t *testing.T) {
+	// An inner hub's out-edges belong to the inner hub; the outer container
+	// only keeps edges that leave its own subtree.
+	m := mustParse(t, `system "Fictional"
+core area "Area"
+  core child "Child"
+biz a "A"
+biz b "B"
+ext outside "Outside"
+a -> child : record
+b -> child : record
+child -> outside : publish
+`)
+	out, err := m.OutlineWithOptions("", 2, OutlineOptions{Convergence: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inner := out[strings.Index(out, "[core] child ←2"):]
+	if !strings.Contains(inner, "-> outside : publish") {
+		t.Fatalf("inner hub lacks its out-edge:\n%s", out)
+	}
+	outer := out[strings.Index(out, "[core] area ←2"):strings.Index(out, "[core] child ←2")]
+	if strings.Contains(outer, "outside") {
+		t.Fatalf("outer hub must not carry the inner hub's out-edge:\n%s", out)
+	}
+	if strings.Count(out, "-> outside : publish") != 1 {
+		t.Fatalf("out-edge listed more than once:\n%s", out)
+	}
+}
+
+func TestOutlineConvergenceWithoutOutEdgesIsAFactNotAVerdict(t *testing.T) {
+	// A hub with only in-edges prints no out-edge line. That is a fact
+	// about the graph, not a statement about consumers: format 2 can read
+	// over an async edge (access: read), so the view must not claim there
+	// is no consumer.
+	m := mustParse(t, `# sysmap-format: 2
+system "Fictional"
+core bus "Bus"
+  | store: events
+biz writer "Writer"
+biz reader "Reader"
+writer ~> bus : published
+  | access: write
+reader ~> bus : published
+  | access: read
+`)
+	out, err := m.OutlineWithOptions("", 2, OutlineOptions{Convergence: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "[core] bus ←2") {
+		t.Fatalf("hub header missing:\n%s", out)
+	}
+	// Both in-edges stay; no out-edge line of either arrow appears.
+	if strings.Count(out, "<~ ") != 2 {
+		t.Fatalf("both async in-edges must print:\n%s", out)
+	}
+	if strings.Contains(out, "-> ") || strings.Contains(out, "~> ") {
+		t.Fatalf("hub with only in-edges must print no out-edge line:\n%s", out)
+	}
+	if strings.Contains(out, "consumer") || strings.Contains(out, "no reader") {
+		t.Fatalf("the view must not judge consumers:\n%s", out)
+	}
+	// The spec carries the same limit: no consumer verdict, access decides.
+	if strings.Contains(Spec, "has no consumer") || !strings.Contains(Spec, "from access:, not the arrow") {
+		t.Fatalf("spec still implies a consumer verdict:\n%s", Spec)
+	}
+}
+
 func TestOutlineScopesFlowsAndCountsPlanned(t *testing.T) {
 	root, _, _ := shopFiles(t)
 	m := loadClean(t, root)
