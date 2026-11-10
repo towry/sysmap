@@ -14,7 +14,7 @@ var version = "dev" // set with -ldflags "-X main.version=..."; go install build
 
 const usage = `sysmap: a system map an agent can maintain and a person can browse.
 
-  sysmap outline [file] [-d N] [id]   tree of the system (default depth 2), or of one node
+  sysmap outline [file] [-d N] [--no-convergence] [id]   tree of the system (default depth 2), or of one node
   sysmap show <id...|flow> [file]     zoom into node(s), or print a flow's steps
   sysmap show --planned [file]        zoom into every planned (+, ~ or -) node in one shot
   sysmap find <query> [file]          search ids, titles, descriptions, details and @ refs
@@ -80,6 +80,7 @@ func run(args []string) int {
 
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	depth := fs.Int("d", 2, "outline depth")
+	noConvergence := fs.Bool("no-convergence", false, "omit the outline convergence section")
 	out := fs.String("o", "sysmap.html", "output file")
 	addr := fs.String("addr", "127.0.0.1:4317", "listen address")
 	asJSON := fs.Bool("json", false, "machine-readable output")
@@ -96,7 +97,7 @@ func run(args []string) int {
 		return 2
 	}
 	allowed := map[string][]string{
-		"outline": {"d"}, "show": {"planned", "tasks"}, "find": {"caveats"},
+		"outline": {"d", "no-convergence"}, "show": {"planned", "tasks"}, "find": {"caveats"},
 		"check":  {"refs", "touched", "tasks", "json", "strict", "coverage"},
 		"impact": {"json", "tasks"}, "build": {"o", "tasks"},
 		"serve": {"addr", "tasks"}, "json": {"tasks"},
@@ -260,7 +261,7 @@ func run(args []string) int {
 			return 1
 		}
 	case "outline":
-		text, err := m.Outline(id, *depth)
+		text, err := m.OutlineWithOptions(id, *depth, smap.OutlineOptions{Convergence: !*noConvergence})
 		if err != nil {
 			return fail("%v", err)
 		}

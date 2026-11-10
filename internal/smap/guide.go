@@ -6,7 +6,9 @@ const Guide = `Sysmap agent workflow
 
 1. Read the repository's instructions and the code before editing its map. Run
    sysmap outline, then sysmap show <id...> and sysmap find <query> to inspect
-   the relevant boundaries. Use sysmap spec for this binary's exact syntax.
+   the relevant boundaries. Use sysmap spec for this binary's exact syntax. In
+   the outline's convergence section, check whether one fact has several
+   sources or several writers before adding or moving an edge.
 2. Keep nodes at architectural boundaries; use core for genuinely shared code,
    biz for business-specific code and ext for outside systems. In format 2 maps,
    declare data holders with '| store: <description>' and say what each edge does

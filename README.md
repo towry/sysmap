@@ -16,7 +16,7 @@ A map of a system that an agent can maintain in a small text file and a person c
 
 <!-- sysmap-commands: begin -->
 ```
-sysmap outline [file] [-d N] [id]   tree of the system (default depth 2), or of one node
+sysmap outline [file] [-d N] [--no-convergence] [id]   tree of the system (default depth 2), or of one node
 sysmap show <id...|flow> [file]     zoom into node(s), or print a flow's steps
 sysmap show --planned [file]        zoom into every planned (+, ~ or -) node in one shot
 sysmap find <query> [file]          search ids, titles, descriptions, details and @ refs

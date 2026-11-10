@@ -21,10 +21,28 @@ func (m *Model) mark(n *Node) string {
 	return n.Mark + " "
 }
 
+// OutlineOptions controls the optional sections of Outline. The zero value keeps
+// the tree + flows output historical callers expect. Convergence is on by
+// default in the CLI (--no-convergence turns it off); tests opt in explicitly.
+type OutlineOptions struct {
+	// Convergence prints the convergence section: visible nodes fed by two or
+	// more distinct sources on the same FanIn count as the tree line, with
+	// their in-edges and (when present) out-edges.
+	Convergence bool
+}
+
 // Outline prints the tree under root ("" for the whole system) down to depth levels.
 // This is the first thing an agent reads: kind, id, title, one line of purpose, how
 // many nodes depend on it, and how many children are hidden below the depth limit.
+// With Convergence on, it also prints the convergence section between the tree
+// and the flow list, and marks visible nodes with no edges in their subtree
+// with (nodes) in the tree.
 func (m *Model) Outline(root string, depth int) (string, error) {
+	return m.OutlineWithOptions(root, depth, OutlineOptions{})
+}
+
+// OutlineWithOptions prints Outline plus the optional sections named in opts.
+func (m *Model) OutlineWithOptions(root string, depth int, opts OutlineOptions) (string, error) {
 	var b strings.Builder
 	counts := map[Kind]int{}
 	planned := 0
@@ -55,15 +73,20 @@ func (m *Model) Outline(root string, depth int) (string, error) {
 		}
 		b.WriteString("\n")
 	}
+	var visible []string
 	var walk func(id string, level int)
 	walk = func(id string, level int) {
 		n := m.Nodes[id]
+		visible = append(visible, id)
 		fmt.Fprintf(&b, "%s%s[%s] %s %q", strings.Repeat("  ", level), m.mark(n), n.Kind, n.ID, n.Title)
 		if in := len(m.FanIn(id)); in > 0 {
 			fmt.Fprintf(&b, " ←%d", in)
 		}
 		if c := len(caveatLines(n)); c > 0 {
 			fmt.Fprintf(&b, " ?%d", c)
+		}
+		if opts.Convergence && !m.hasEdgesInSubtree(id) {
+			fmt.Fprintf(&b, " (nodes)")
 		}
 		if n.Desc != "" {
 			fmt.Fprintf(&b, " — %s", clip(n.Desc, 70))
@@ -83,14 +106,123 @@ func (m *Model) Outline(root string, depth int) (string, error) {
 	}
 	if root != "" {
 		walk(root, 0)
+		if opts.Convergence {
+			m.writeConvergence(&b, visible)
+		}
 		m.writeFlowList(&b, root)
 		return b.String(), nil
 	}
 	for _, r := range m.Roots {
 		walk(r, 0)
 	}
+	if opts.Convergence {
+		m.writeConvergence(&b, visible)
+	}
 	m.writeFlowList(&b, "")
 	return b.String(), nil
+}
+
+// hasEdgesInSubtree reports whether any edge or flow step in id's subtree
+// names a neighbour (a node or a step endpoint inside the subtree).
+func (m *Model) hasEdgesInSubtree(id string) bool {
+	for _, e := range m.Edges {
+		if m.InSubtree(e.From, id) || m.InSubtree(e.To, id) {
+			return true
+		}
+	}
+	for _, f := range m.Flows {
+		for _, s := range f.Steps {
+			if m.InSubtree(s.From, id) || m.InSubtree(s.To, id) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// writeConvergence prints the convergence section: visible nodes whose tree
+// line shows ←N with N >= 2, with their in-edges and (when present) out-edges.
+// The header count is FanIn(id), the same number printed on the tree line.
+// Row count can exceed N: FanIn counts a container and its child feeding one
+// hub once, but each edge lists its own source. Lines reuse the show edge
+// format ("<- source [kind] (file:line) (via inner) : label"); the section
+// omits source kind, file:line and |/@ detail to stay compact. Out-edges
+// of a hub whose targets are all hidden still print, so a bus with only
+// async writes and no readers stays visibly consumerless — not a warning,
+// just the fact that no out-edge exists. Nested hubs repeat a shared edge
+// once per hub on purpose: the parent hub prints it as "(via child)" and
+// the child hub prints it plainly, so both numbers stay readable.
+func (m *Model) writeConvergence(b *strings.Builder, visible []string) {
+	// visible is the tree's own walk order; keep it for hub order. Hidden
+	// children are not hubs: their edges already appear under the visible
+	// hub via "(via inner)".
+	any := false
+	for _, id := range visible {
+		if len(m.FanIn(id)) < 2 {
+			continue
+		}
+		n := m.Nodes[id]
+		var inner []string
+		seen := map[string]bool{}
+		add := func(line string) {
+			if !seen[line] {
+				seen[line] = true
+				inner = append(inner, line)
+			}
+		}
+		for _, e := range m.Edges {
+			if m.InSubtree(e.To, id) && !m.InSubtree(e.From, id) {
+				add(m.convergenceEdgeLine(e, true, id))
+			}
+		}
+		for _, e := range m.Edges {
+			if m.InSubtree(e.From, id) && !m.InSubtree(e.To, id) {
+				add(m.convergenceEdgeLine(e, false, id))
+			}
+		}
+		if !any {
+			b.WriteString("convergence:\n")
+			any = true
+		}
+		fmt.Fprintf(b, "[%s] %s ←%d\n", n.Kind, n.ID, len(m.FanIn(id)))
+		for _, line := range inner {
+			b.WriteString(line + "\n")
+		}
+	}
+}
+
+// convergenceEdgeLine formats one edge for the convergence section. reverse
+// selects the in-edge form ("<- source" / "<~ source" relative to the hub);
+// otherwise the out-edge form ("-> target" / "~> target"). Only the source,
+// arrow, (via inner) and label are printed; file:line, detail and refs stay
+// in show. Edges that show no distinction in format 2 (access:) carry no
+// extra marking here, matching show.
+func (m *Model) convergenceEdgeLine(e Edge, reverse bool, hub string) string {
+	var other string
+	if reverse {
+		other = e.From
+	} else {
+		other = e.To
+	}
+	var arrow string
+	switch [2]bool{reverse, e.Async} {
+	case [2]bool{false, false}:
+		arrow = "->"
+	case [2]bool{false, true}:
+		arrow = "~>"
+	case [2]bool{true, false}:
+		arrow = "<-"
+	case [2]bool{true, true}:
+		arrow = "<~"
+	}
+	line := fmt.Sprintf("  %s %s", arrow, other)
+	if inner := m.insideEnd(e, hub); inner != "" {
+		line += " (via " + inner + ")"
+	}
+	if e.Label != "" {
+		line += " : " + e.Label
+	}
+	return line
 }
 
 // plannedBelow counts the marked descendants of id.

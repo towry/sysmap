@@ -34,6 +34,7 @@ var releaseChanges = []struct{ version, change string }{
 	{"v0.1.13", "store write chains trace external sources through business gateways, which can change multi-store join explanations"},
 	// Planned release for the format and validation changes in this work.
 	{"v0.2.0", "format 2 makes data flow explicit and adds node deletion, planned edges, and edge/flow details and refs; review new reserved-detail warnings, CLI argument/flag checks, check --strict/--json, anchored refs and touched-file coverage checks"},
+	{"v0.2.1", "the file format and checks did not change; outline adds a convergence section of convergence points (←N >= 2) with their edges and a (nodes) marker on isolated nodes"},
 }
 
 var ProgramVersion = "dev"
