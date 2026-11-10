@@ -2,10 +2,12 @@ package smap
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -21,6 +23,7 @@ func (m *Model) Check() []Diag {
 	diags = append(diags, m.checkStoreJoins()...)
 	diags = append(diags, m.checkGateways()...)
 	diags = append(diags, m.checkMirrors()...)
+	diags = append(diags, m.checkAccess()...)
 	return diags
 }
 
@@ -35,8 +38,118 @@ func (m *Model) checkLocal() []Diag {
 	for _, e := range m.Edges {
 		m.checkEdge(e, add)
 	}
+	for _, n := range m.annotationOwners() {
+		for i, detail := range n.Detail {
+			if _, _, ok := detailKey(detail); ok {
+				continue
+			}
+			key, _, colon := strings.Cut(detail, ":")
+			key = strings.ToLower(strings.TrimRightFunc(key, unicode.IsSpace))
+			if colon && reservedDetail(key) {
+				line := n.Line
+				if i < len(n.DetailLines) {
+					line = n.DetailLines[i]
+				}
+				add(line, "warn", "detail %q looks like the reserved keyword %q; write it lowercase with no space before the colon", detail, key+":")
+			}
+		}
+	}
+	if m.format2() {
+		for _, id := range m.Order {
+			n := m.Nodes[id]
+			for i, d := range n.Detail {
+				line := n.Line
+				if i < len(n.DetailLines) {
+					line = n.DetailLines[i]
+				}
+				key, value, ok := detailKey(d)
+				if ok && ((key == detailStore && value == "") || key == detailAccess) {
+					add(line, "error", "store: requires a non-empty description on a node; access: belongs to an edge")
+				}
+			}
+		}
+		for _, e := range m.Edges {
+			count := 0
+			for i, d := range e.Detail {
+				line := e.Line
+				if i < len(e.DetailLines) {
+					line = e.DetailLines[i]
+				}
+				key, value, ok := detailKey(d)
+				if !ok {
+					continue
+				}
+				if key == detailAccess {
+					count++
+					if (value != "read" && value != "write" && value != "readwrite") || count > 1 {
+						add(line, "error", "access: must appear once and be read, write or readwrite")
+					}
+				} else if key != detailOpen && key != detailUnverified {
+					add(line, "error", "%s: belongs to a node", key)
+				}
+			}
+		}
+		for _, f := range m.Flows {
+			for i, d := range f.Detail {
+				if key, _, ok := detailKey(d); ok && key != detailOpen && key != detailUnverified {
+					line := f.Line
+					if i < len(f.DetailLines) {
+						line = f.DetailLines[i]
+					}
+					add(line, "error", "%s: does not belong to a flow", key)
+				}
+			}
+		}
+	}
 
+	diags = append(diags, m.checkPlan()...)
 	diags = append(diags, m.checkContainment()...)
+	return diags
+}
+
+// checkPlan runs before and after composition: local checks retain bound-away
+// declarations, while composed checks resolve dotted edge targets.
+func (m *Model) checkPlan() []Diag {
+	var diags []Diag
+	for _, id := range m.Order {
+		n := m.Nodes[id]
+		if n.Mark != "+" && n.Mark != "~" {
+			continue
+		}
+		for p := m.Nodes[n.Parent]; p != nil && p.File == n.File; p = m.Nodes[p.Parent] {
+			if p.Mark == "-" {
+				diags = append(diags, Diag{File: n.File, Line: n.Line, Level: "error", Msg: fmt.Sprintf("planned node %q cannot be added or changed inside removed node %q", id, p.ID)})
+				break
+			}
+		}
+	}
+	for _, e := range m.Edges {
+		if e.Mark != "+" || m.removed(e.Scope) {
+			continue
+		}
+		for _, id := range []string{e.From, e.To} {
+			for n := m.Nodes[id]; n != nil; n = m.Nodes[n.Parent] {
+				if n.Mark == "-" {
+					diags = append(diags, Diag{File: e.File, Line: e.Line, Level: "error", Msg: fmt.Sprintf("planned edge cannot involve removed node %q", n.ID)})
+					break
+				}
+			}
+		}
+	}
+	return diags
+}
+
+// Access targets are checked after composition, since a bind may change a stub's role.
+func (m *Model) checkAccess() []Diag {
+	var diags []Diag
+	if !m.format2() {
+		return nil
+	}
+	for _, e := range m.Edges {
+		if edgeAccess(e) != "" && !m.isStore(e.To) {
+			diags = append(diags, Diag{File: e.File, Line: e.Line, Level: "error", Msg: fmt.Sprintf("access: target %q is not a declared store", e.To)})
+		}
+	}
 	return diags
 }
 
@@ -193,7 +306,7 @@ func (m *Model) cycleGroupEdge(group []string) Edge {
 func (m *Model) cycleConfirmed(group []string) bool {
 	for _, id := range group {
 		for _, detail := range m.Nodes[id].Detail {
-			if strings.HasPrefix(detail, "cycle:") && strings.TrimSpace(strings.TrimPrefix(detail, "cycle:")) != "" {
+			if key, value, ok := detailKey(detail); ok && key == detailCycle && value != "" {
 				return true
 			}
 		}
@@ -244,14 +357,15 @@ func (m *Model) checkGateways() []Diag {
 		n := m.Nodes[id]
 		var gateways []string
 		for i, detail := range n.Detail {
-			if !strings.HasPrefix(detail, "gateway:") {
+			key, value, ok := detailKey(detail)
+			if !ok || key != detailGateway {
 				continue
 			}
 			line := n.Line
 			if i < len(n.DetailLines) {
 				line = n.DetailLines[i]
 			}
-			tokens := strings.FieldsFunc(detail[len("gateway:"):], func(r rune) bool {
+			tokens := strings.FieldsFunc(value, func(r rune) bool {
 				return r == ',' || unicode.IsSpace(r)
 			})
 			if len(tokens) == 0 {
@@ -314,14 +428,14 @@ func (m *Model) checkMirrors() []Diag {
 	for _, id := range m.Order {
 		n := m.Nodes[id]
 		for i, detail := range n.Detail {
-			if !strings.HasPrefix(detail, "mirror:") {
+			key, rest, valid := detailKey(detail)
+			if !valid || key != detailMirror {
 				continue
 			}
 			line := n.Line
 			if i < len(n.DetailLines) {
 				line = n.DetailLines[i]
 			}
-			rest := strings.TrimSpace(detail[len("mirror:"):])
 			rawTarget, reason, ok := strings.Cut(rest, ":")
 			rawTarget, reason = strings.TrimSpace(rawTarget), strings.TrimSpace(reason)
 			if !ok || rawTarget == "" || reason == "" {
@@ -393,26 +507,107 @@ func (m *Model) checkEdge(e Edge, add func(line int, level, format string, args 
 // there is none. A planned new (+) node may name a file that does not exist yet; once the
 // file exists (or on any other node), a given line number must not exceed its line count.
 func (m *Model) CheckRefs() []Diag {
-	var diags []Diag
-	for _, id := range m.Order {
-		n := m.Nodes[id]
-		diags = append(diags, m.checkNodeRefs(n, n.Mark == "+", "")...)
-	}
+	diags, _ := m.CheckReferences()
 	return diags
 }
 
-// CheckAccept verifies that a planned change is ready to be accepted into the map:
-// no + or ~ node may still carry an unresolved `| open:` caveat, and every `@` code
-// reference on a + or ~ node must now exist on disk within repository and line bounds.
-func (m *Model) CheckAccept() []Diag {
+type ResolvedRef struct {
+	File  string `json:"file"`
+	Line  int    `json:"line"`
+	Ref   string `json:"ref"`
+	Path  string `json:"path"`
+	Lines []int  `json:"lines"`
+}
+
+// CheckReferences returns successful anchors separately from warnings/errors.
+func (m *Model) CheckReferences() ([]Diag, []ResolvedRef) {
 	var diags []Diag
+	resolved := []ResolvedRef{}
+	for _, n := range m.annotationOwners() {
+		diags = append(diags, m.checkNodeRefs(n, n.Mark == "+", "", &resolved)...)
+	}
+	return diags, resolved
+}
+
+// annotationOwners adapts edge/flow annotations to the same validation contract
+// as node annotations. These records are not inserted into the graph.
+func (m *Model) annotationOwners() []*Node {
+	owners := make([]*Node, 0, len(m.Nodes)+len(m.Edges)+len(m.Flows))
+	for _, id := range m.Order {
+		owners = append(owners, m.Nodes[id])
+	}
+	for _, e := range m.Edges {
+		mark := e.Mark
+		if m.removed(e.From) || m.removed(e.To) {
+			mark = "-"
+		}
+		owners = append(owners, &Node{ID: "edge " + e.From + " -> " + e.To, Mark: mark, File: e.File, Line: e.Line, Detail: e.Detail, DetailLines: e.DetailLines, Refs: e.Refs, RefLines: e.RefLines})
+	}
+	for _, f := range m.Flows {
+		owners = append(owners, &Node{ID: "flow " + f.ID, File: f.File, Line: f.Line, Detail: f.Detail, DetailLines: f.DetailLines, Refs: f.Refs, RefLines: f.RefLines})
+	}
+	return owners
+}
+
+// A source stays active when any surviving mount reaches it, including aliases.
+func (m *Model) activeSources() map[string]bool {
+	active := map[string]bool{}
+	if len(m.Files) == 0 {
+		return active
+	}
+	active[canonicalFile(m.Files[0])] = true
 	for _, id := range m.Order {
 		n := m.Nodes[id]
-		if n.Mark != "+" && n.Mark != "~" {
+		if n.Mount != "" && !m.removed(id) {
+			active[canonicalFile(filepath.Join(filepath.Dir(n.File), n.Mount))] = true
+		}
+	}
+	return active
+}
+
+// CheckAccept verifies that a planned change is ready to be accepted into the map:
+// Every effective marked owner must resolve open caveats. Removed owners retain
+// reference safety checks, but no existence obligations.
+func (m *Model) CheckAccept() []Diag {
+	var diags []Diag
+	owners := m.annotationOwners()
+	if len(m.Files) > 0 {
+		active := m.activeSources()
+		for _, file := range m.Files {
+			if !active[canonicalFile(file)] {
+				continue
+			}
+			// Read source declarations, including stubs removed by bind.
+			data, err := os.ReadFile(file)
+			if err != nil {
+				diags = append(diags, Diag{File: file, Level: "error", Msg: err.Error()})
+				continue
+			}
+			raw, _ := Parse(string(data))
+			for _, n := range raw.Nodes {
+				n.File = file
+			}
+			for i := range raw.Edges {
+				raw.Edges[i].File = file
+			}
+			for i := range raw.Flows {
+				raw.Flows[i].File = file
+			}
+			diags = append(diags, raw.CheckAccept()...)
+		}
+		return diags
+	}
+	for _, n := range owners {
+		if m.removed(n.ID) {
+			copy := *n
+			copy.Mark = "-"
+			n = &copy
+		}
+		if n.Mark == "" {
 			continue
 		}
 		for i, detail := range n.Detail {
-			if strings.HasPrefix(detail, "open:") && strings.TrimSpace(detail[len("open:"):]) != "" {
+			if key, value, ok := detailKey(detail); ok && key == detailOpen && value != "" {
 				line := n.Line
 				if i < len(n.DetailLines) {
 					line = n.DetailLines[i]
@@ -425,13 +620,14 @@ func (m *Model) CheckAccept() []Diag {
 				})
 			}
 		}
-		diags = append(diags, m.checkNodeRefs(n, false, fmt.Sprintf("planned node %q ", n.ID))...)
+		diags = append(diags, m.checkNodeRefs(n, false, fmt.Sprintf("planned node %q ", n.ID), nil)...)
 	}
 	return diags
 }
 
-func (m *Model) checkNodeRefs(n *Node, allowMissing bool, prefix string) []Diag {
+func (m *Model) checkNodeRefs(n *Node, allowMissing bool, prefix string, resolved *[]ResolvedRef) []Diag {
 	var diags []Diag
+	removed := n.Mark == "-" || m.removed(n.ID)
 	add := func(file string, line int, format string, args ...any) {
 		diags = append(diags, Diag{File: file, Line: line, Level: "error", Msg: fmt.Sprintf(format, args...)})
 	}
@@ -448,19 +644,31 @@ func (m *Model) checkNodeRefs(n *Node, allowMissing bool, prefix string) []Diag 
 		// Diagrams are read and checked by Load with the same fallback, so --refs must not
 		// apply the code-ref rule (repository root only) and reject a map-relative diagram.
 		if isDiagramPath(ref) {
+			if removed {
+				if _, _, err := readDiagram(n.File, ref); errors.Is(err, errDiagramPath) {
+					line := n.Line
+					if i < len(n.RefLines) {
+						line = n.RefLines[i]
+					}
+					add(n.File, line, "%sdiagram %q must be relative to the .smap file and inside %s", prefix, ref, rawRoot)
+				}
+			}
 			continue
 		}
 		line := n.Line
 		if i < len(n.RefLines) {
 			line = n.RefLines[i]
 		}
-		pathPart, num := splitRef(ref)
+		pathPart, num, anchor := m.codeRef(ref)
 		p := filepath.FromSlash(pathPart)
 		full := filepath.Join(root, p)
 		if filepath.IsAbs(p) || strings.Contains(ref, "://") || !insideDir(root, full) || !insideRepoSymlinks(rootReal, full) {
 			add(n.File, line, "%sreference %q must be relative to the repository root and inside %s", prefix, ref, rawRoot)
 			continue
 		}
+		if removed {
+			continue
+		} // removal retains safety, not existence obligations
 		info, err := os.Stat(full)
 		if err != nil {
 			if os.IsNotExist(err) && allowMissing {
@@ -473,12 +681,33 @@ func (m *Model) checkNodeRefs(n *Node, allowMissing bool, prefix string) []Diag 
 			}
 			continue
 		}
-		if num == 0 || !info.Mode().IsRegular() {
+		if anchor == "" && num == 0 {
+			continue
+		}
+		if !info.Mode().IsRegular() {
+			if anchor != "" {
+				add(n.File, line, "%sreference %q: an anchor requires a regular file", prefix, ref)
+			}
 			continue
 		}
 		data, err := os.ReadFile(full)
 		if err != nil {
 			add(n.File, line, "%sreference %q: cannot read %s: %v", prefix, ref, pathPart, err)
+			continue
+		}
+		if anchor != "" {
+			word := regexp.MustCompile(`(^|[^\pL\pN_])` + regexp.QuoteMeta(anchor) + `($|[^\pL\pN_])`)
+			found := []int{}
+			for i, text := range strings.Split(string(data), "\n") {
+				if word.MatchString(text) {
+					found = append(found, i+1)
+				}
+			}
+			if len(found) == 0 {
+				add(n.File, line, "%sreference %q: whole-word anchor %q was not found", prefix, ref, anchor)
+			} else if resolved != nil {
+				*resolved = append(*resolved, ResolvedRef{File: n.File, Line: line, Ref: ref, Path: pathPart, Lines: found})
+			}
 			continue
 		}
 		lines := bytes.Count(data, []byte("\n"))
@@ -497,6 +726,15 @@ func (m *Model) checkNodeRefs(n *Node, allowMissing bool, prefix string) []Diag 
 // nodes (a forgotten `~` marker that would skew `sysmap impact`) or matches no `@`
 // reference in the map at all. Map, diagram and Markdown files are ignored.
 func (m *Model) CheckTouched(paths []string) []Diag {
+	return m.checkTouched(paths, false)
+}
+
+// CheckCoverage checks only whether touched code files have a reference owner.
+func (m *Model) CheckCoverage(paths []string) []Diag {
+	return m.checkTouched(paths, true)
+}
+
+func (m *Model) checkTouched(paths []string, coverage bool) []Diag {
 	rootFile := ""
 	if len(m.Files) > 0 {
 		rootFile = m.Files[0]
@@ -532,8 +770,7 @@ func (m *Model) CheckTouched(paths []string) []Diag {
 		line    int
 	}
 	var entries []refEntry
-	for _, id := range m.Order {
-		n := m.Nodes[id]
+	for _, n := range m.annotationOwners() {
 		nodeRoot := absRoot
 		if n.File != "" {
 			if r, err := filepath.Abs(repoRoot(n.File)); err == nil {
@@ -544,7 +781,7 @@ func (m *Model) CheckTouched(paths []string) []Diag {
 			if isDiagramPath(ref) {
 				continue
 			}
-			pathPart, _ := splitRef(ref)
+			pathPart, _, _ := m.codeRef(ref)
 			p := filepath.FromSlash(pathPart)
 			if filepath.IsAbs(p) || strings.Contains(ref, "://") {
 				continue
@@ -592,12 +829,12 @@ func (m *Model) CheckTouched(paths []string) []Diag {
 		}
 		covered := false
 		for _, match := range matches {
-			if match.node.Mark == "+" || match.node.Mark == "~" {
+			if match.node.Mark != "" || m.removed(match.node.ID) {
 				covered = true
 				break
 			}
 		}
-		if covered {
+		if covered || coverage {
 			continue
 		}
 		seenNode := map[string]bool{}
@@ -700,6 +937,16 @@ func isIgnoredTouchedExt(p string) bool {
 }
 
 // splitRef separates `path:line`; a colon not followed by a number stays part of the path.
+func (m *Model) codeRef(ref string) (string, int, string) {
+	if m.format2() {
+		if path, anchor, ok := strings.Cut(ref, "#"); ok && anchor != "" {
+			return path, 0, anchor
+		}
+	}
+	path, line := splitRef(ref)
+	return path, line, ""
+}
+
 func splitRef(ref string) (string, int) {
 	i := strings.LastIndex(ref, ":")
 	if i <= 0 {
@@ -734,9 +981,11 @@ func repoRoot(file string) string {
 
 // hasDependency reports an edge from anywhere in from's subtree to anywhere in to's subtree.
 func (m *Model) hasDependency(from, to string) bool {
-	for _, e := range m.Edges {
-		if m.InSubtree(e.From, from) && m.InSubtree(e.To, to) {
-			return true
+	for _, id := range m.Subtree(from) {
+		for _, pos := range m.idx().out[id] {
+			if m.InSubtree(m.Edges[pos].To, to) {
+				return true
+			}
 		}
 	}
 	return false

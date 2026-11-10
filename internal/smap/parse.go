@@ -23,7 +23,7 @@ const (
 var (
 	sysRe  = regexp.MustCompile(`^system(?:\s+"([^"]*)")?(?:\s*:\s*(.*))?$`)
 	flowRe = regexp.MustCompile(`^flow\s+` + idPat + `(?:\s+"([^"]*)")?(?:\s*:\s*(.*))?$`)
-	nodeRe = regexp.MustCompile(`^(?:([+~])\s+)?(core|biz|ext)\s+` + idPat + `(?:\s+"([^"]*)")?(?:\s*:\s*(.*))?$`)
+	nodeRe = regexp.MustCompile(`^(?:([+~-])\s+)?(core|biz|ext)\s+` + idPat + `(?:\s+"([^"]*)")?(?:\s*:\s*(.*))?$`)
 	edgeRe = regexp.MustCompile(`^` + refPat + `\s+(->|~>)\s+` + refPat + `(?:\s*:\s*(.*))?$`)
 
 	mountRe          = regexp.MustCompile(`^mount\s+(\S+)$`)
@@ -48,6 +48,8 @@ func Parse(src string) (*Model, []Diag) {
 
 	var stack []frame
 	var last *Node
+	lastEdge := -1
+	lastEdgeLevel := -1
 	flow := -1 // index into m.Flows of the open flow
 	fileVersion := FileVersion{}
 	seenVersion := map[string]bool{}
@@ -70,8 +72,8 @@ func Parse(src string) (*Model, []Diag) {
 			seenVersion[key] = true
 			value = strings.TrimSpace(value)
 			if key == "sysmap-format" {
-				if value != "1" {
-					fail(ln, "unsupported or invalid sysmap format %q; this version supports format 1", value)
+				if value != "1" && value != "2" {
+					fail(ln, "unsupported or invalid sysmap format %q; this version supports formats 1 and 2", value)
 				}
 				fileVersion.Format = value
 			} else {
@@ -99,8 +101,48 @@ func Parse(src string) (*Model, []Diag) {
 		if level == 0 {
 			flow = -1
 		}
+		edgeMark := ""
+		if len(t) > 2 && (t[:2] == "+ " || t[:2] == "- ") && edgeRe.MatchString(t[2:]) {
+			edgeMark, t = t[:1], t[2:]
+			if flow >= 0 && level > 0 {
+				fail(ln, "plan marks belong to edges, not flow steps")
+				continue
+			}
+			if fileVersion.Format != "2" {
+				fail(ln, "planned edges require # sysmap-format: 2")
+				continue
+			}
+		}
 
 		switch {
+		case t[0] == '|' || t[0] == '@':
+			var details, refs *[]string
+			var detailLines, refLines *[]int
+			switch {
+			case flow >= 0 && level == 1 && len(m.Flows[flow].Steps) == 0 && fileVersion.Format == "2":
+				f := &m.Flows[flow]
+				details, refs, detailLines, refLines = &f.Detail, &f.Refs, &f.DetailLines, &f.RefLines
+			case flow >= 0:
+				fail(ln, "flow metadata requires format 2 and must precede the first step; step metadata is not supported")
+				continue
+			case last != nil && (fileVersion.Format != "2" || level == stack[len(stack)-1].level+1):
+				details, refs, detailLines, refLines = &last.Detail, &last.Refs, &last.DetailLines, &last.RefLines
+			case lastEdge >= 0 && fileVersion.Format == "2" && level == lastEdgeLevel+1:
+				e := &m.Edges[lastEdge]
+				details, refs, detailLines, refLines = &e.Detail, &e.Refs, &e.DetailLines, &e.RefLines
+			default:
+				fail(ln, "metadata must follow a node (or an edge/flow in format 2)")
+				continue
+			}
+			if t[0] == '|' {
+				value := strings.TrimPrefix(strings.TrimPrefix(t, "|"), " ")
+				*details = append(*details, value)
+				*detailLines = append(*detailLines, ln)
+			} else if ref := strings.TrimSpace(t[1:]); ref != "" {
+				*refs = append(*refs, ref)
+				*refLines = append(*refLines, ln)
+			}
+
 		case flow >= 0 && level > 0:
 			// Only steps may sit inside a flow.
 			e := edgeRe.FindStringSubmatch(t)
@@ -108,25 +150,7 @@ func Parse(src string) (*Model, []Diag) {
 				fail(ln, "inside a flow only steps like `a -> b : note` are allowed; an indented line after `flow` is a step, so nodes and edges go before the first flow, and a line in column 0 ends the flow")
 				continue
 			}
-			m.Flows[flow].Steps = append(m.Flows[flow].Steps, Step{From: e[1], To: e[3], Note: e[4], Line: ln})
-
-		case t[0] == '|':
-			if last == nil {
-				fail(ln, "`|` detail line must follow a node")
-				continue
-			}
-			last.Detail = append(last.Detail, strings.TrimPrefix(strings.TrimPrefix(t, "|"), " "))
-			last.DetailLines = append(last.DetailLines, ln)
-
-		case t[0] == '@':
-			if last == nil {
-				fail(ln, "`@` reference line must follow a node")
-				continue
-			}
-			if ref := strings.TrimSpace(t[1:]); ref != "" {
-				last.Refs = append(last.Refs, ref)
-				last.RefLines = append(last.RefLines, ln)
-			}
+			m.Flows[flow].Steps = append(m.Flows[flow].Steps, Step{From: e[1], To: e[3], Async: e[2] == "~>", Note: e[4], Line: ln})
 
 		case mountRe.MatchString(t):
 			if last == nil {
@@ -171,10 +195,15 @@ func Parse(src string) (*Model, []Diag) {
 			m.Flows = append(m.Flows, Flow{ID: f[1], Title: title, Desc: f[3], Line: ln})
 			flow = len(m.Flows) - 1
 			stack, last = nil, nil
+			lastEdge = -1
 
 		case nodeRe.MatchString(t):
 			p := nodeRe.FindStringSubmatch(t)
 			n := &Node{Mark: p[1], Kind: Kind(p[2]), ID: p[3], Title: p[4], Desc: p[5], Line: ln}
+			if n.Mark == "-" && fileVersion.Format != "2" {
+				fail(ln, "node removal requires # sysmap-format: 2")
+				continue
+			}
 			if n.Title == "" {
 				n.Title = n.ID
 			}
@@ -199,11 +228,14 @@ func Parse(src string) (*Model, []Diag) {
 			m.Order = append(m.Order, n.ID)
 			stack = append(stack, frame{n, level})
 			last = n
+			lastEdge = -1
 
 		case edgeRe.MatchString(t):
 			e := edgeRe.FindStringSubmatch(t)
-			m.Edges = append(m.Edges, Edge{From: e[1], To: e[3], Async: e[2] == "~>", Label: e[4], Line: ln})
-			last = nil // a following | or @ line has no node to describe
+			m.Edges = append(m.Edges, Edge{From: e[1], To: e[3], Async: e[2] == "~>", Label: e[4], Mark: edgeMark, Line: ln})
+			last = nil
+			lastEdge = len(m.Edges) - 1
+			lastEdgeLevel = level
 
 		default:
 			if first := strings.Fields(t)[0]; first == "core" || first == "biz" || first == "ext" || first == "flow" || first == "system" || first == "+" || first == "~" {

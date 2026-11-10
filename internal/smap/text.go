@@ -37,7 +37,7 @@ func (m *Model) Outline(root string, depth int) (string, error) {
 	if root != "" {
 		root = m.resolve(root)
 		if m.Nodes[root] == nil {
-			return "", fmt.Errorf("unknown node %q", root)
+			return "", m.unknownID(root, false)
 		}
 	}
 	if root == "" {
@@ -148,6 +148,54 @@ func where(file string, line int) string {
 	return fmt.Sprintf("%s:%d", file, line)
 }
 
+func (m *Model) unknownID(id string, flows bool) error {
+	kind, closest, best := "node", "", 4
+	if flows {
+		kind = "id"
+	}
+	ids := append([]string(nil), m.Order...)
+	if flows {
+		for _, f := range m.Flows {
+			ids = append(ids, f.ID)
+		}
+	}
+	for _, candidate := range ids {
+		if d := editDistance(id, candidate); d < best {
+			closest, best = candidate, d
+		}
+	}
+	msg := fmt.Sprintf("unknown %s %q", kind, id)
+	if flows {
+		msg += ": neither a node nor a flow"
+	}
+	if closest != "" {
+		msg += fmt.Sprintf("; did you mean %q?", closest)
+	}
+	return fmt.Errorf("%s", msg)
+}
+
+func editDistance(a, b string) int {
+	x, y := []rune(a), []rune(b)
+	row := make([]int, len(y)+1)
+	for j := range row {
+		row[j] = j
+	}
+	for i, r := range x {
+		prev := row[0]
+		row[0] = i + 1
+		for j, s := range y {
+			cost := 0
+			if r != s {
+				cost = 1
+			}
+			old := row[j+1]
+			row[j+1] = min(row[j+1]+1, row[j]+1, prev+cost)
+			prev = old
+		}
+	}
+	return row[len(y)]
+}
+
 // Show prints everything about one node: the zoomed-in view. An id that a bind removed
 // still resolves, and a flow id prints that flow's steps. A node wins when both share an id.
 func (m *Model) Show(id string) (string, error) {
@@ -160,7 +208,7 @@ func (m *Model) ShowWithTasks(id string, ownTasks map[string][]Task) (string, er
 	n := m.Nodes[id]
 	f := m.flowByID(id)
 	if n == nil && f == nil {
-		return "", fmt.Errorf("unknown id %q: neither a node nor a flow", id)
+		return "", m.unknownID(id, true)
 	}
 	if n == nil {
 		return m.showFlow(f), nil
@@ -270,9 +318,22 @@ func (m *Model) showFlow(f *Flow) string {
 	if f.Desc != "" {
 		fmt.Fprintf(&b, "%s\n", f.Desc)
 	}
+	for _, d := range f.Detail {
+		fmt.Fprintf(&b, "  | %s\n", d)
+	}
+	for _, ref := range f.Refs {
+		fmt.Fprintf(&b, "  @ %s\n", ref)
+	}
 	b.WriteString("steps:\n")
 	for _, s := range f.Steps {
-		fmt.Fprintf(&b, "  %s -> %s", s.From, s.To)
+		arrow := "->"
+		if m.stepAsync(s) {
+			arrow = "~>"
+		}
+		if len(m.stepEdges(s)) == 0 {
+			arrow = "? (unresolved)"
+		}
+		fmt.Fprintf(&b, "  %s %s %s", s.From, arrow, s.To)
 		if s.Note != "" {
 			fmt.Fprintf(&b, " : %s", s.Note)
 		}
@@ -354,11 +415,8 @@ func (m *Model) Find(query string) string {
 func caveatLines(n *Node) []string {
 	var out []string
 	for _, detail := range n.Detail {
-		for _, prefix := range []string{"unverified:", "open:"} {
-			if strings.HasPrefix(detail, prefix) && strings.TrimSpace(detail[len(prefix):]) != "" {
-				out = append(out, detail)
-				break
-			}
+		if key, value, ok := detailKey(detail); ok && (key == detailUnverified || key == detailOpen) && value != "" {
+			out = append(out, detail)
 		}
 	}
 	return out
@@ -367,13 +425,16 @@ func caveatLines(n *Node) []string {
 // FindCaveats lists every node with unverified: or open: detail lines, then those lines.
 func (m *Model) FindCaveats() string {
 	var b strings.Builder
-	for _, id := range m.Order {
-		n := m.Nodes[id]
+	for _, n := range m.annotationOwners() {
 		caveats := caveatLines(n)
 		if len(caveats) == 0 {
 			continue
 		}
-		fmt.Fprintf(&b, "%s [%s] %q %s\n", n.ID, n.Kind, n.Title, where(n.File, n.Line))
+		if n.Kind == "" {
+			fmt.Fprintf(&b, "%s %s\n", n.ID, where(n.File, n.Line))
+		} else {
+			fmt.Fprintf(&b, "%s [%s] %q %s\n", n.ID, n.Kind, n.Title, where(n.File, n.Line))
+		}
 		for _, caveat := range caveats {
 			fmt.Fprintf(&b, "  %s\n", caveat)
 		}
@@ -450,6 +511,12 @@ func (m *Model) writeEdges(b *strings.Builder, label string, reverse bool, id st
 		}
 		if e.Label != "" {
 			line += " : " + e.Label
+		}
+		for _, detail := range e.Detail {
+			line += "\n    | " + detail
+		}
+		for _, ref := range e.Refs {
+			line += "\n    @ " + ref
 		}
 		lines = append(lines, line)
 	}

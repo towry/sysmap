@@ -47,20 +47,32 @@ type Node struct {
 }
 
 type Edge struct {
-	From, To string
-	Async    bool
-	Label    string
-	Line     int
-	File     string
+	From        string   `json:"from"`
+	To          string   `json:"to"`
+	Async       bool     `json:"async"`
+	Label       string   `json:"label"`
+	Mark        string   `json:"mark,omitempty"`
+	Detail      []string `json:"detail,omitempty"`
+	DetailLines []int    `json:"-"`
+	Refs        []string `json:"refs,omitempty"`
+	RefLines    []int    `json:"-"`
+	Line        int      `json:"line,omitempty"`
+	File        string   `json:"file,omitempty"`
+	Scope       string   `json:"-"` // declaration-owning mount instance; bind does not change it
 }
 
 type Step struct {
 	From, To, Note string
+	Async          bool
 	Line           int
 }
 
 type Flow struct {
 	ID, Title, Desc string
+	Detail          []string
+	DetailLines     []int
+	Refs            []string
+	RefLines        []int
 	Steps           []Step
 	Line            int
 	File            string
@@ -77,6 +89,102 @@ type Model struct {
 	Files        []string // every .smap file in the map, the root first
 	FileVersions []FileVersion
 	Alias        map[string]string // an id that a bind removed -> the node it was bound to
+	index        *index
+}
+
+type index struct {
+	out, in      map[string][]int
+	storeWriters map[string][]string
+	writeChain   map[string][]string
+}
+
+func (m *Model) idx() *index {
+	if m.index == nil {
+		ix := &index{out: map[string][]int{}, in: map[string][]int{}, storeWriters: map[string][]string{}, writeChain: map[string][]string{}}
+		for i, e := range m.Edges {
+			ix.out[e.From] = append(ix.out[e.From], i)
+			ix.in[e.To] = append(ix.in[e.To], i)
+		}
+		m.index = ix
+	}
+	return m.index
+}
+
+func (m *Model) format2() bool {
+	return len(m.FileVersions) > 0 && m.FileVersions[0].Format == "2"
+}
+
+func (m *Model) isStore(id string) bool {
+	n := m.Nodes[id]
+	if m.format2() {
+		return DetailValue(n, "store:") != ""
+	}
+	return n != nil && n.Kind == Core
+}
+
+func (m *Model) writes(e Edge) bool {
+	if !m.isStore(e.To) {
+		return false
+	}
+	if !m.format2() {
+		return e.Async
+	}
+	return edgeAccess(e) == "write" || edgeAccess(e) == "readwrite"
+}
+
+func edgeAccess(e Edge) string {
+	for _, line := range e.Detail {
+		if key, value, ok := detailKey(line); ok && key == detailAccess {
+			return value
+		}
+	}
+	return ""
+}
+
+func (m *Model) reads(e Edge) bool {
+	if m.format2() {
+		return edgeAccess(e) == "read" || edgeAccess(e) == "readwrite"
+	}
+	return !e.Async
+}
+
+func (m *Model) stepEdges(s Step) []Edge {
+	var exact, subtree []Edge
+	for _, e := range m.Edges {
+		if e.From == s.From && e.To == s.To {
+			exact = append(exact, e)
+		}
+		if m.InSubtree(e.From, s.From) && m.InSubtree(e.To, s.To) {
+			subtree = append(subtree, e)
+		}
+	}
+	if len(exact) > 0 {
+		subtree = exact
+	}
+	sync, async := false, false
+	for _, e := range subtree {
+		if e.Async {
+			async = true
+		} else {
+			sync = true
+		}
+	}
+	if sync && async {
+		var selected []Edge
+		for _, e := range subtree {
+			if e.Async == s.Async {
+				selected = append(selected, e)
+			}
+		}
+		return selected
+	}
+	return subtree
+}
+
+// stepAsync resolves actual matching edges; a mixed transport uses the step arrow.
+func (m *Model) stepAsync(s Step) bool {
+	edges := m.stepEdges(s)
+	return len(edges) > 0 && edges[0].Async
 }
 
 // Ancestors returns the parents of id, nearest first.
@@ -188,74 +296,137 @@ func (m *Model) Dependents(id string) []string {
 // chain as via ([reader core_store writer]). A new (+) node only takes edges into its own
 // subtree and stops at callers already marked + or ~, which track their own dependents.
 func (m *Model) DependentPaths(id string) map[string][]string {
+	paths := map[string][]string{}
+	for d, p := range m.dependentPaths(id) {
+		if p.dataSink {
+			continue
+		}
+		for _, h := range p.Hops {
+			paths[d] = append(paths[d], h.ID)
+		}
+	}
+	return paths
+}
+
+type PathHop struct {
+	ID   string `json:"id"`
+	Role string `json:"role"` // node | container | store
+}
+
+type DependencyPath struct {
+	Hops  []PathHop `json:"hops"`
+	Edges []Edge    `json:"edges"`
+	Graph string    `json:"graph"` // before | after
+	// Indirect readerless stores keep evidence but are not inspect targets.
+	dataSink bool
+}
+
+func (m *Model) dependentPaths(id string) map[string]DependencyPath {
+	dataStore := func(id string) bool {
+		return m.isStore(id) && (m.format2() || len(m.StoreWriters(id)) > 0)
+	}
+	type arrival struct {
+		id   string
+		data bool
+	}
 	type hop struct {
-		to, via string
+		to    arrival
+		via   string
+		edges []Edge
 	}
 	isNew := m.Nodes[id] != nil && m.Nodes[id].Mark == "+"
-	next := map[string]hop{} // dependent -> the node (and optional container/store) it was reached through
-	queue := []string{id}
+	start := arrival{id: id}
+	next := map[arrival]hop{}
+	alternatives := map[arrival][]hop{}
+	states := map[string][]arrival{}
+	directWrites, consumers := map[string]bool{}, map[string]bool{}
+	queue := []arrival{start}
+	// A store can be reached as changed code and as changed data. Explore both
+	// states before choosing a display path; data arrival never inspects co-writers.
+	reach := func(to, from arrival, via string, edge Edge) {
+		if m.InSubtree(to.id, id) || (isNew && m.Nodes[to.id].Mark != "") {
+			return
+		}
+		h := hop{to: from, via: via, edges: []Edge{edge}}
+		alternatives[to] = append(alternatives[to], h)
+		prev, seen := next[to]
+		if !seen || (prev.to == from && prev.via != "" && (via == "" || m.InSubtree(via, prev.via))) {
+			next[to] = h
+			if !seen {
+				states[to.id] = append(states[to.id], to)
+				queue = append(queue, to)
+			}
+		}
+	}
 	for len(queue) > 0 {
 		cur := queue[0]
 		queue = queue[1:]
 		for _, e := range m.Edges {
-			if m.InSubtree(e.From, cur) && e.Async && !(isNew && cur == id) && !m.InSubtree(e.To, cur) && !m.InSubtree(e.To, id) {
-				if store := m.Nodes[e.To]; store != nil && store.Kind == Core {
-					anyReader := false
-					for _, re := range m.Edges {
-						if re.Async || !m.InSubtree(re.To, store.ID) || m.InSubtree(re.From, store.ID) || m.InSubtree(re.From, cur) || m.InSubtree(re.From, id) {
-							continue
-						}
-						if isNew && m.Nodes[re.From] != nil && m.Nodes[re.From].Mark != "" {
-							continue
-						}
-						anyReader = true
-						if _, seen := next[re.From]; !seen {
-							next[re.From] = hop{to: cur, via: store.ID}
-							queue = append(queue, re.From)
-						}
-					}
-					if cur == id || anyReader {
-						if _, seen := next[store.ID]; !seen {
-							next[store.ID] = hop{to: cur}
-						}
-					}
+			if m.InSubtree(e.From, cur.id) && (!cur.data || !dataStore(cur.id) || e.From == cur.id) && m.writes(e) && !(isNew && cur == start) && (m.format2() || !m.InSubtree(e.To, cur.id)) {
+				consumers[cur.id] = true
+				if cur == start {
+					directWrites[e.To] = true
 				}
+				reach(arrival{id: e.To, data: true}, cur, "", e)
 			}
-			if m.InSubtree(e.From, cur) || m.InSubtree(e.From, id) || m.InSubtree(e.From, e.To) {
+			if m.isStore(cur.id) && e.From == cur.id && e.Async && !m.isStore(e.To) && !(isNew && cur == start) {
+				consumers[cur.id] = true
+				reach(arrival{id: e.To, data: true}, cur, "", e)
+			}
+			// Explicit data access remains meaningful inside a store's container.
+			if (m.InSubtree(e.From, cur.id) || m.InSubtree(e.From, e.To)) && !(cur.data && m.format2() && dataStore(cur.id)) {
+				continue
+			}
+			if cur.data && dataStore(cur.id) {
+				if m.reads(e) && m.InSubtree(e.To, cur.id) && (!m.format2() || e.To == cur.id) {
+					consumers[cur.id] = true
+					reach(arrival{id: e.From, data: true}, cur, "", e)
+				}
 				continue
 			}
 			via := ""
 			switch {
-			case m.InSubtree(e.To, cur):
-			case !(isNew && cur == id) && m.InSubtree(cur, e.To):
+			case m.InSubtree(e.To, cur.id):
+			case !(isNew && cur == start) && m.InSubtree(cur.id, e.To):
 				via = e.To
 			default:
 				continue
 			}
-			if isNew && m.Nodes[e.From] != nil && m.Nodes[e.From].Mark != "" {
-				continue
-			}
-			prev, seen := next[e.From]
-			if !seen || (prev.to == cur && prev.via != "" && (via == "" || m.InSubtree(via, prev.via))) {
-				next[e.From] = hop{to: cur, via: via}
-				if !seen {
-					queue = append(queue, e.From)
-				}
-			}
+			reach(arrival{id: e.From, data: cur.data}, cur, via, e)
 		}
 	}
-	paths := make(map[string][]string, len(next))
-	for d := range next {
-		chain := []string{d}
-		for at := d; at != id; {
-			h := next[at]
-			if h.via != "" {
-				chain = append(chain, h.via)
+	paths := make(map[string]DependencyPath, len(states))
+	for d, arrivals := range states {
+		path := DependencyPath{dataSink: dataStore(d) && len(arrivals) == 1 && arrivals[0].data && !directWrites[d] && !consumers[d]}
+		seen := map[arrival]bool{}
+		var evidence func(arrival)
+		evidence = func(at arrival) {
+			if at == start || seen[at] {
+				return
 			}
-			chain = append(chain, h.to)
+			seen[at] = true
+			for _, h := range alternatives[at] {
+				path.Edges = append(path.Edges, h.edges...)
+				evidence(h.to)
+			}
+		}
+		for _, at := range arrivals {
+			evidence(at)
+		}
+		for at := arrivals[0]; at != start; {
+			h := next[at]
+			role := "node"
+			if at.data && dataStore(at.id) {
+				role = "store"
+			}
+			path.Hops = append(path.Hops, PathHop{ID: at.id, Role: role})
+			if h.via != "" {
+				path.Hops = append(path.Hops, PathHop{ID: h.via, Role: "container"})
+			}
 			at = h.to
 		}
-		paths[d] = chain
+		path.Hops = append(path.Hops, PathHop{ID: id, Role: "node"})
+		paths[d] = path
 	}
 	return paths
 }
@@ -282,10 +453,8 @@ func DetailValue(n *Node, prefix string) string {
 		return ""
 	}
 	for _, d := range n.Detail {
-		if strings.HasPrefix(d, prefix) {
-			if v := strings.TrimSpace(d[len(prefix):]); v != "" {
-				return v
-			}
+		if key, value, ok := detailKey(d); ok && key+":" == prefix && value != "" {
+			return value
 		}
 	}
 	return ""
@@ -294,16 +463,22 @@ func DetailValue(n *Node, prefix string) string {
 // StoreWriters returns the sorted external nodes that asynchronously write (~>) directly to id.
 func (m *Model) StoreWriters(id string) []string {
 	n := m.Nodes[id]
-	if n == nil || n.Kind != Core {
+	if n == nil || !m.isStore(id) {
 		return nil
 	}
+	ix := m.idx()
+	if writers, ok := ix.storeWriters[id]; ok {
+		return writers
+	}
 	seen := map[string]bool{}
-	for _, e := range m.Edges {
-		if e.Async && e.To == id && !m.InSubtree(e.From, id) {
+	for _, pos := range ix.in[id] {
+		e := m.Edges[pos]
+		if m.writes(e) && e.To == id && !m.InSubtree(e.From, id) {
 			seen[e.From] = true
 		}
 	}
-	return sortedKeys(seen)
+	ix.storeWriters[id] = sortedKeys(seen)
+	return ix.storeWriters[id]
 }
 
 // MirrorItem describes a non-runtime rule or formula mirror relationship between two nodes.
@@ -395,10 +570,10 @@ func (m *Model) MirroredBy(id string) []MirrorItem {
 }
 
 func (m *Model) parseMirrorDetail(n *Node, detail string) (target, reason string, ok bool) {
-	if !strings.HasPrefix(detail, "mirror:") {
+	key, rest, valid := detailKey(detail)
+	if !valid || key != detailMirror {
 		return "", "", false
 	}
-	rest := strings.TrimSpace(detail[len("mirror:"):])
 	rawTarget, rawReason, hasColon := strings.Cut(rest, ":")
 	rawTarget, rawReason = strings.TrimSpace(rawTarget), strings.TrimSpace(rawReason)
 	if !hasColon || rawTarget == "" || rawReason == "" {
@@ -410,8 +585,13 @@ func (m *Model) parseMirrorDetail(n *Node, detail string) (target, reason string
 // WriteChain traces the deepest upstream data-production chain ending at storeID
 // (for example [vendor catalog_sync catalog_store bar_pool bar_writer bar_store]).
 func (m *Model) WriteChain(storeID string) []string {
+	ix := m.idx()
+	if chain, ok := ix.writeChain[storeID]; ok {
+		return chain
+	}
 	writers := m.StoreWriters(storeID)
 	if len(writers) == 0 {
+		ix.writeChain[storeID] = nil
 		return nil
 	}
 	var best []string
@@ -433,13 +613,15 @@ func (m *Model) WriteChain(storeID string) []string {
 			best = chain
 		}
 	}
+	ix.writeChain[storeID] = best
 	return best
 }
 
 func (m *Model) upstreamProducer(id string, visited map[string]bool) string {
 	// 1. Prefer another fed core store that id reads synchronously (e.g. bar_pool -> catalog_store).
-	for _, e := range m.Edges {
-		if !e.Async && e.From == id && !visited[e.To] && len(m.StoreWriters(e.To)) > 0 {
+	for _, pos := range m.idx().out[id] {
+		e := m.Edges[pos]
+		if m.reads(e) && e.From == id && !visited[e.To] && len(m.StoreWriters(e.To)) > 0 {
 			return e.To
 		}
 	}
@@ -451,7 +633,10 @@ func (m *Model) upstreamProducer(id string, visited map[string]bool) string {
 	}
 	// 3. Prefer a biz node that feeds or is called by id (e.g. bar_pool -> bar_writer)
 	// when that biz node itself reads a fed core store.
-	for _, e := range m.Edges {
+	positions := append(append([]int(nil), m.idx().in[id]...), m.idx().out[id]...)
+	sort.Ints(positions) // preserve first-match order across incoming and outgoing edges
+	for _, pos := range positions {
+		e := m.Edges[pos]
 		cand := ""
 		if e.To == id && !visited[e.From] {
 			cand = e.From
@@ -459,8 +644,9 @@ func (m *Model) upstreamProducer(id string, visited map[string]bool) string {
 			cand = e.To
 		}
 		if cand != "" && m.Nodes[cand] != nil && m.Nodes[cand].Kind == Biz {
-			for _, re := range m.Edges {
-				if !re.Async && re.From == cand && len(m.StoreWriters(re.To)) > 0 {
+			for _, rp := range m.idx().out[cand] {
+				re := m.Edges[rp]
+				if m.reads(re) && re.From == cand && len(m.StoreWriters(re.To)) > 0 {
 					return cand
 				}
 			}
@@ -472,15 +658,18 @@ func (m *Model) upstreamProducer(id string, visited map[string]bool) string {
 // externalSourcePull traces the terminal external data source that id pulls from,
 // either directly (id -> vendor) or via a biz gateway (id -> rpc_gateway -> vendor).
 func (m *Model) externalSourcePull(id string, visited map[string]bool) []string {
-	for _, e := range m.Edges {
+	for _, pos := range m.idx().out[id] {
+		e := m.Edges[pos]
 		if !e.Async && e.From == id && !visited[e.To] && m.Nodes[e.To] != nil && m.Nodes[e.To].Kind == Ext {
 			return []string{e.To}
 		}
 	}
 	var fallback []string
-	for _, e := range m.Edges {
+	for _, pos := range m.idx().out[id] {
+		e := m.Edges[pos]
 		if !e.Async && e.From == id && !visited[e.To] && m.Nodes[e.To] != nil && m.Nodes[e.To].Kind == Biz && len(m.StoreWriters(e.To)) == 0 {
-			for _, re := range m.Edges {
+			for _, rp := range m.idx().out[e.To] {
+				re := m.Edges[rp]
 				if !re.Async && re.From == e.To && !visited[re.To] && m.Nodes[re.To] != nil && m.Nodes[re.To].Kind == Ext {
 					if m.declaresGateway(m.Nodes[re.To], e.To) {
 						return []string{re.To, e.To}
@@ -500,10 +689,11 @@ func (m *Model) declaresGateway(target *Node, gwID string) bool {
 		return false
 	}
 	for _, detail := range target.Detail {
-		if !strings.HasPrefix(detail, "gateway:") {
+		key, value, ok := detailKey(detail)
+		if !ok || key != detailGateway {
 			continue
 		}
-		for _, tok := range strings.FieldsFunc(detail[len("gateway:"):], func(r rune) bool {
+		for _, tok := range strings.FieldsFunc(value, func(r rune) bool {
 			return r == ',' || r == ' ' || r == '\t'
 		}) {
 			if gw := m.resolveDetailNode(target, tok); gw != "" && (m.InSubtree(gwID, gw) || m.InSubtree(gw, gwID)) {
@@ -523,8 +713,9 @@ func (m *Model) NodeStoreJoin(id string) *StoreJoin {
 	}
 	seenStore := map[string]bool{}
 	var stores []string
-	for _, e := range m.Edges {
-		if e.Async || e.From != id || seenStore[e.To] {
+	for _, pos := range m.idx().out[id] {
+		e := m.Edges[pos]
+		if !m.reads(e) || e.From != id || seenStore[e.To] {
 			continue
 		}
 		writers := m.StoreWriters(e.To)

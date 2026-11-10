@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -9,6 +10,67 @@ import (
 
 	"github.com/towry/sysmap/internal/smap"
 )
+
+func TestCheckStrictJSONAndCommandFlags(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "map.smap")
+	if err := os.WriteFile(path, []byte("biz checkout\n  | Open: undecided\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, strict := range []bool{false, true} {
+		args := []string{"check", path, "--json"}
+		want := 0
+		if strict {
+			args = append(args, "--strict")
+			want = 1
+		}
+		code, out, stderr := captureRun(t, args...)
+		var report struct {
+			OK          bool               `json:"ok"`
+			Nodes       int                `json:"nodes"`
+			Diagnostics []smap.Diag        `json:"diagnostics"`
+			Versions    []smap.FileVersion `json:"versions"`
+		}
+		if json.Unmarshal([]byte(out), &report) != nil || code != want || report.OK == strict || report.Nodes != 1 || len(report.Diagnostics) != 1 || len(report.Versions) != 1 || stderr != "" {
+			t.Fatalf("strict=%v: %d %s %s", strict, code, out, stderr)
+		}
+	}
+	missing := filepath.Join(t.TempDir(), "missing.smap")
+	for _, args := range [][]string{
+		{"check", missing, "--json"},
+		{"check", path, "--json", "--tasks", missing},
+	} {
+		code, out, stderr := captureRun(t, args...)
+		var report struct {
+			OK          bool
+			Diagnostics []smap.Diag
+		}
+		if err := json.Unmarshal([]byte(out), &report); err != nil || code != 1 || report.OK || len(report.Diagnostics) == 0 || !smap.HasErrors(report.Diagnostics) || stderr != "" {
+			t.Errorf("I/O failure must remain JSON: %v: %d %q %q, %v", args, code, out, stderr, err)
+		}
+	}
+	for _, args := range [][]string{
+		{"check", path, "foo"}, {"check", path, "-d", "9"},
+		{"check", path, "-o", "x.html"}, {"check", path, "-addr", "z"},
+		{"outline", path, "--json=false"}, {"check", path, "--coverage"},
+	} {
+		if code, _, stderr := captureRun(t, args...); code == 0 || stderr == "" {
+			t.Fatalf("accepted invalid arguments %v: %d %q", args, code, stderr)
+		}
+	}
+	if code, _, stderr := captureRun(t, "show", "chekout", path); code == 0 || !strings.Contains(stderr, `did you mean "checkout"?`) {
+		t.Fatalf("suggestion: %d %q", code, stderr)
+	}
+	if code, _, stderr := captureRun(t, "serve", filepath.Join(t.TempDir(), "absent.smap")); code == 0 || !strings.Contains(stderr, "no such file") {
+		t.Fatalf("missing serve file: %d %q", code, stderr)
+	}
+	noExtension := filepath.Join(t.TempDir(), "mymap")
+	if err := os.WriteFile(noExtension, []byte("biz a\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, stderr := captureRun(t, "check", noExtension); code != 0 {
+		t.Fatalf("extensionless file: %d %q", code, stderr)
+	}
+}
 
 func TestCheckRefsOnlyFailsWithTheFlag(t *testing.T) {
 	dir := t.TempDir()
@@ -50,7 +112,7 @@ func TestAcceptDoesNotWriteWhenAnyFileHasErrors(t *testing.T) {
 	root := filepath.Join(dir, "root.smap")
 	child := filepath.Join(dir, "child.smap")
 	rootSource := "+ biz parent\n  mount child.smap\n"
-	for _, childSource := range []string{"# sysmap-format: 2\n+ biz child\n", "not valid syntax\n+ biz child\n"} {
+	for _, childSource := range []string{"# sysmap-format: 99\n+ biz child\n", "not valid syntax\n+ biz child\n"} {
 		if err := os.WriteFile(root, []byte(rootSource), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -490,5 +552,36 @@ checkout -> ledger : post
 	}
 	if code, _, errOut := captureRun(t, "outline", "--planned", path); code != 1 || !strings.Contains(errOut, "--planned is only supported by show") {
 		t.Fatalf("outline --planned = exit %d, stderr %q", code, errOut)
+	}
+}
+
+// TestREADMECommandBlockMatchesUsage keeps the marker-delimited command block in
+// README.md identical to the usage text in main.go: edit the usage constant, run the
+// tests, then copy the block between the markers back into the README.
+func TestREADMECommandBlockMatchesUsage(t *testing.T) {
+	data, err := os.ReadFile("README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const begin, end = "<!-- sysmap-commands: begin -->", "<!-- sysmap-commands: end -->"
+	start, endAt := strings.Index(string(data), begin), strings.Index(string(data), end)
+	if start < 0 || endAt < 0 || endAt < start {
+		t.Fatal("README.md lacks the sysmap-commands begin/end markers")
+	}
+	var block []string
+	for _, line := range strings.Split(string(data)[start:endAt], "\n") {
+		if line = strings.TrimSpace(line); strings.HasPrefix(line, "sysmap ") {
+			block = append(block, strings.Join(strings.Fields(line), " "))
+		}
+	}
+	var want []string
+	for _, line := range strings.Split(usage, "\n") {
+		if line = strings.TrimSpace(line); strings.HasPrefix(line, "sysmap ") {
+			want = append(want, strings.Join(strings.Fields(line), " "))
+		}
+	}
+	if len(block) == 0 || strings.Join(block, "\n") != strings.Join(want, "\n") {
+		t.Errorf("README command block drifted from the usage constant;\nusage:\n%s\nREADME:\n%s",
+			strings.Join(want, "\n"), strings.Join(block, "\n"))
 	}
 }

@@ -16,6 +16,26 @@ type FileVersion struct {
 
 var releaseVersion = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
 
+// Keep one entry per release, oldest first, including releases with no migration.
+// Historical entries were checked against the diffs between local release tags.
+// The release workflow requires its tag to have an entry before publishing.
+var releaseChanges = []struct{ version, change string }{
+	{"v0.1.2", "the file format and checks did not change"},
+	{"v0.1.3", "adds optional sysmap-format and sysmap-reviewed-with headers, validates their syntax and placement, and reports review guidance"},
+	{"v0.1.4", "the file format and checks did not change; impact distinguishes wired dependents that must change from dependents to inspect, and reports reused shared node ids"},
+	{"v0.1.5", "the file format and checks did not change (viewer layout and search improvements)"},
+	{"v0.1.6", "the file format and checks did not change (mobile sidebar selection fix)"},
+	{"v0.1.7", "the file format and checks did not change (viewer explanations and node id display)"},
+	{"v0.1.8", "check --refs allows missing refs on planned + nodes while enforcing repository and symlink containment; adds check --touched; accept blocks unresolved open: caveats and missing or invalid planned-node refs"},
+	{"v0.1.9", "check warns on independently fed multi-store joins without scope: on stores and join: on readers; flow steps are checked after mounts and binds, and cross-level flows are unfolded"},
+	{"v0.1.10", "the file format and checks did not change (viewer diagram deep links and node scope resolution)"},
+	{"v0.1.11", "the file format and checks did not change; adds show --planned, multi-id show, impact refs/caveats/tasks, and find searches @ refs"},
+	{"v0.1.12", "check validates gateway: and mirror: contracts; impact includes fed stores and their readers"},
+	{"v0.1.13", "store write chains trace external sources through business gateways, which can change multi-store join explanations"},
+	// Planned release for the format and validation changes in this work.
+	{"v0.2.0", "format 2 makes data flow explicit and adds node deletion, planned edges, and edge/flow details and refs; review new reserved-detail warnings, CLI argument/flag checks, check --strict/--json, anchored refs and touched-file coverage checks"},
+}
+
 var ProgramVersion = "dev"
 
 func SetProgramVersion(version string) {
@@ -30,7 +50,8 @@ func SetProgramVersion(version string) {
 	ProgramVersion = version
 }
 
-func (f FileVersion) guidance() string {
+// Guidance is the migration advice shared by text, JSON and the viewer.
+func (f FileVersion) Guidance() string {
 	check := "sysmap check --refs '" + strings.ReplaceAll(f.File, "'", "'\\''") + "'"
 	if f.File == "" {
 		check = "sysmap check --refs <file>"
@@ -39,7 +60,7 @@ func (f FileVersion) guidance() string {
 	if f.Format == "" {
 		prefix = "File format is undeclared. Review sysmap spec before declaring it. "
 	}
-	if f.Reviewed == "" {
+	if f.Reviewed == "" || !releaseVersion.MatchString(f.Reviewed) {
 		return prefix + "Review version is unknown. Run " + check + " and review sysmap spec before recording the version used."
 	}
 	if !releaseVersion.MatchString(ProgramVersion) {
@@ -51,10 +72,29 @@ func (f FileVersion) guidance() string {
 	if compareReleases(f.Reviewed, ProgramVersion) > 0 {
 		return prefix + "This file was reviewed with a newer Sysmap release. Upgrade Sysmap before reviewing it; do not replace its recorded review version with an older one."
 	}
-	if f.Reviewed == "v0.1.1" && ProgramVersion == "v0.1.2" {
-		return prefix + "v0.1.1 to v0.1.2: the file format and checks did not change. Run " + check + ", review the map against the code, then update the reviewed version."
+	var changes []string
+	// v0.1.1 is the baseline for the first verified release diff.
+	reviewedKnown, currentKnown := f.Reviewed == "v0.1.1", false
+	for _, release := range releaseChanges {
+		reviewedKnown = reviewedKnown || f.Reviewed == release.version
+		currentKnown = currentKnown || ProgramVersion == release.version
+		if compareReleases(f.Reviewed, release.version) < 0 && compareReleases(release.version, ProgramVersion) <= 0 {
+			changes = append(changes, release.version+": "+release.change)
+		}
 	}
-	return prefix + "Release versions differ; no verified migration checklist is available for this span. Run " + check + " and review sysmap spec before updating the review version."
+	if len(changes) == 0 {
+		return prefix + "No recorded release changes apply to this span; no verified migration checklist is available. Run " + check + " and review sysmap spec before updating the review version."
+	}
+	// A single release needs no repeated version label; retain the original
+	// v0.1.1 to v0.1.2 wording without a special-case migration rule.
+	if len(changes) == 1 && currentKnown {
+		_, changes[0], _ = strings.Cut(changes[0], ": ")
+	}
+	advice := prefix + f.Reviewed + " to " + ProgramVersion + ": " + strings.Join(changes, "; ") + ". "
+	if !reviewedKnown || !currentKnown {
+		advice += "Release history is incomplete for this span; unlisted releases may require additional review. "
+	}
+	return advice + "Run " + check + ", review sysmap spec and the map against the code, then update the reviewed version."
 }
 
 func compareReleases(left, right string) int {
@@ -90,7 +130,7 @@ func (m *Model) VersionText() string {
 		if reviewed == "" {
 			reviewed = "unknown"
 		}
-		fmt.Fprintf(&out, "%s: format %s, reviewed with %s\n  %s\n", f.File, format, reviewed, f.guidance())
+		fmt.Fprintf(&out, "%s: format %s, reviewed with %s\n  %s\n", f.File, format, reviewed, f.Guidance())
 	}
 	return out.String()
 }

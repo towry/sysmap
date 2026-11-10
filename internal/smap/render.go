@@ -82,23 +82,37 @@ type jsonNode struct {
 }
 
 type jsonEdge struct {
-	From  string `json:"from"`
-	To    string `json:"to"`
-	Async bool   `json:"async"`
-	Label string `json:"label"`
+	From   string   `json:"from"`
+	To     string   `json:"to"`
+	Async  bool     `json:"async"`
+	Label  string   `json:"label"`
+	Mark   string   `json:"mark,omitempty"`
+	Detail []string `json:"detail,omitempty"`
+	Refs   []string `json:"refs,omitempty"`
+}
+
+type jsonMarkCounts struct {
+	Unchanged int `json:"unchanged"`
+	Added     int `json:"added"`
+	Removed   int `json:"removed"`
 }
 
 type jsonStep struct {
-	From string `json:"from"`
-	To   string `json:"to"`
-	Note string `json:"note"`
+	From       string         `json:"from"`
+	To         string         `json:"to"`
+	Note       string         `json:"note"`
+	Async      *bool          `json:"async,omitempty"`
+	Unresolved bool           `json:"unresolved,omitempty"`
+	MarkCounts jsonMarkCounts `json:"markCounts"`
 }
 
 type jsonFlow struct {
-	ID    string     `json:"id"`
-	Title string     `json:"title"`
-	Desc  string     `json:"desc"`
-	Steps []jsonStep `json:"steps"`
+	ID     string     `json:"id"`
+	Title  string     `json:"title"`
+	Desc   string     `json:"desc"`
+	Detail []string   `json:"detail,omitempty"`
+	Refs   []string   `json:"refs,omitempty"`
+	Steps  []jsonStep `json:"steps"`
 }
 
 type viewData struct {
@@ -131,7 +145,7 @@ func (m *Model) JSONWithTasks(source string, tasks *TaskOverlay, diags []Diag) [
 	v := viewData{Title: m.Title, Desc: m.Desc, Version: hex.EncodeToString(sum[:6]),
 		Nodes: []jsonNode{}, Edges: []jsonEdge{}, Flows: []jsonFlow{}, Impact: m.Impact(), Diags: diags, ProgramVersion: ProgramVersion, FileVersions: append([]FileVersion{}, m.FileVersions...)}
 	for i := range v.FileVersions {
-		v.FileVersions[i].Advice = v.FileVersions[i].guidance()
+		v.FileVersions[i].Advice = v.FileVersions[i].Guidance()
 	}
 	if v.Diags == nil {
 		v.Diags = []Diag{}
@@ -158,12 +172,28 @@ func (m *Model) JSONWithTasks(source string, tasks *TaskOverlay, diags []Diag) [
 		v.Nodes = append(v.Nodes, jn)
 	}
 	for _, e := range m.Edges {
-		v.Edges = append(v.Edges, jsonEdge{From: e.From, To: e.To, Async: e.Async, Label: e.Label})
+		v.Edges = append(v.Edges, jsonEdge{From: e.From, To: e.To, Async: e.Async, Label: e.Label, Mark: e.Mark, Detail: e.Detail, Refs: e.Refs})
 	}
 	for _, f := range m.Flows {
-		jf := jsonFlow{ID: f.ID, Title: f.Title, Desc: f.Desc, Steps: []jsonStep{}}
+		jf := jsonFlow{ID: f.ID, Title: f.Title, Desc: f.Desc, Detail: f.Detail, Refs: f.Refs, Steps: []jsonStep{}}
 		for _, s := range f.Steps {
-			jf.Steps = append(jf.Steps, jsonStep{From: s.From, To: s.To, Note: s.Note})
+			edges := m.stepEdges(s)
+			step := jsonStep{From: s.From, To: s.To, Note: s.Note, Unresolved: len(edges) == 0}
+			for _, e := range edges {
+				switch e.Mark {
+				case "+":
+					step.MarkCounts.Added++
+				case "-":
+					step.MarkCounts.Removed++
+				default:
+					step.MarkCounts.Unchanged++
+				}
+			}
+			if !step.Unresolved {
+				async := edges[0].Async
+				step.Async = &async
+			}
+			jf.Steps = append(jf.Steps, step)
 		}
 		v.Flows = append(v.Flows, jf)
 	}

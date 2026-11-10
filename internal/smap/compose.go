@@ -17,9 +17,10 @@ const maxMountDepth = 8
 // Everything outside a mounted file is an `ext` stub inside it, which the mounting file joins
 // to a real node with `bind`, so the file can still be checked on its own.
 type loader struct {
-	src      map[string]string // file path -> contents
-	diags    []Diag
-	diagrams []diagramSource // Mermaid files, in read order, for the version hash
+	src       map[string]string // file path -> contents
+	overrides map[string]string // precomputed accept output, validated before writes
+	diags     []Diag
+	diagrams  []diagramSource // Mermaid files, in read order, for the version hash
 }
 
 type diagramSource struct{ path, text string }
@@ -30,12 +31,16 @@ func (l *loader) add(file string, line int, level, format string, args ...any) {
 
 // read parses one file, tags everything in it with the path and runs the per-file checks.
 func (l *loader) read(path string) (*Model, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
+	source, exists := l.overrides[path]
+	if !exists {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		source = string(data)
 	}
-	l.src[path] = string(data)
-	m, diags := Parse(string(data))
+	l.src[path] = source
+	m, diags := Parse(source)
 	for _, n := range m.Nodes {
 		n.File = path
 	}
@@ -59,8 +64,7 @@ func (l *loader) read(path string) (*Model, error) {
 // the .smap file first, then from the repository root, so a map in a subdirectory can use
 // either style. A missing or unreadable file is an error on the ref's own line.
 func (l *loader) loadDiagrams(m *Model) {
-	for _, id := range m.Order {
-		n := m.Nodes[id]
+	for _, n := range m.annotationOwners() {
 		seen := map[string]bool{}
 		for i, ref := range n.Refs {
 			if !isDiagramPath(ref) || seen[ref] {
@@ -72,6 +76,9 @@ func (l *loader) loadDiagrams(m *Model) {
 				line = n.RefLines[i]
 			}
 			text, path, err := readDiagram(n.File, ref)
+			if (n.Mark == "-" || m.removed(n.ID)) && !errors.Is(err, errDiagramPath) {
+				continue // Removed owners retain path safety, not diagram existence.
+			}
 			if err != nil {
 				switch {
 				case errors.Is(err, errDiagramPath):
@@ -115,12 +122,17 @@ func readDiagram(file, ref string) (string, string, error) {
 		filepath.Join(root, p),
 	}
 	var first error
-	outside := false
+	safeCandidate := false
+	unsafeSymlink := false
 	for _, candidate := range candidates {
 		if !insideDir(root, candidate) {
-			outside = true
 			continue
 		}
+		if !insideRepoSymlinks(rootReal, candidate) {
+			unsafeSymlink = true
+			continue
+		}
+		safeCandidate = true
 		// Resolve links before reading: a symlink inside the repository can point outside it.
 		real, err := filepath.EvalSymlinks(candidate)
 		if err != nil {
@@ -130,7 +142,6 @@ func readDiagram(file, ref string) (string, string, error) {
 			continue
 		}
 		if !insideDir(rootReal, real) {
-			outside = true
 			continue
 		}
 		data, err := os.ReadFile(real)
@@ -145,7 +156,7 @@ func readDiagram(file, ref string) (string, string, error) {
 	if first != nil && !os.IsNotExist(first) {
 		return "", candidates[0], first
 	}
-	if outside {
+	if !safeCandidate || unsafeSymlink {
 		return "", candidates[0], errDiagramPath
 	}
 	if first != nil {
@@ -199,6 +210,7 @@ func (l *loader) expand(m *Model, stack []string) {
 }
 
 func (l *loader) mount(m *Model, n *Node, stack []string) bool {
+	m.index = nil
 	if filepath.IsAbs(n.Mount) || strings.Contains(n.Mount, "://") {
 		l.add(n.File, n.MountLine, "error", "mount path %q must be relative to the file that mounts it", n.Mount)
 		return false
@@ -218,6 +230,10 @@ func (l *loader) mount(m *Model, n *Node, stack []string) bool {
 	child, err := l.read(path)
 	if err != nil {
 		l.add(n.File, n.MountLine, "error", "cannot read mounted file %s: %v", path, err)
+		return false
+	}
+	if m.format2() != child.format2() {
+		l.add(n.File, n.MountLine, "error", "mixed map formats: migrate every reachable mounted file to format 2 together")
 		return false
 	}
 	l.expand(child, append(stack, abs))
@@ -240,6 +256,11 @@ func (l *loader) mount(m *Model, n *Node, stack []string) bool {
 	}
 	for _, e := range child.Edges {
 		e.From, e.To = prefix+e.From, prefix+e.To
+		if e.Scope == "" {
+			e.Scope = n.ID
+		} else {
+			e.Scope = prefix + e.Scope
+		}
 		m.Edges = append(m.Edges, e)
 	}
 	for _, f := range child.Flows {
@@ -291,6 +312,7 @@ func (m *Model) resolve(id string) string {
 }
 
 func (l *loader) bind(m *Model, n *Node, rewired map[int]bool) {
+	m.index = nil
 	for _, b := range n.Binds {
 		stubID := n.ID + "." + b.Stub
 		fail := func(format string, args ...any) { l.add(n.File, b.Line, "error", format, args...) }
@@ -344,7 +366,7 @@ func (l *loader) bind(m *Model, n *Node, rewired map[int]bool) {
 			}
 		}
 		for di, d := range stub.Detail {
-			if strings.HasPrefix(d, "gateway:") || strings.HasPrefix(d, "mirror:") {
+			if key, _, ok := detailKey(d); ok && (key == detailGateway || key == detailMirror) {
 				line := stub.Line
 				if di < len(stub.DetailLines) {
 					line = stub.DetailLines[di]
@@ -368,6 +390,7 @@ func (l *loader) bind(m *Model, n *Node, rewired map[int]bool) {
 
 // remove takes a node out of the tree and the declaration order.
 func (m *Model) remove(id string) {
+	m.index = nil
 	n := m.Nodes[id]
 	if p := m.Nodes[n.Parent]; p != nil {
 		p.Children = without(p.Children, id)

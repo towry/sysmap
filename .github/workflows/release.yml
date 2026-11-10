@@ -22,6 +22,11 @@ jobs:
         with:
           go-version-file: go.mod
 
+      - name: Verify release guidance
+        run: go test -count=1 ./internal/smap -run '^TestReleaseTagRecorded$'
+        env:
+          SYSMAP_RELEASE_TAG: ${{ github.ref_name }}
+
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@v7
         with:

@@ -3,31 +3,44 @@ package smap
 // Spec is printed by `sysmap spec`, so an agent never has to guess the format.
 const Spec = `sysmap file format (*.smap): plain text, 2-space indent, # starts a comment.
 
-# sysmap-format: 1
-# sysmap-reviewed-with: v0.1.2
-system "Name" : one line on what the system is
+# sysmap-format: 2
+system "Shop" : one line on what the system is
 
 core platform "Platform" : shared by many business nodes; change with care
+  core order_store "Order store"
+    | store: authoritative order rows; written by checkout, read by invoice
   core ledger "Ledger" : the only door for money movement
     | extra lines of detail, shown when you zoom in
-    @ path/to/file.ex:12          (where to read the code)
-    @ docs/state.mmd              (a Mermaid diagram; .mmd or .mermaid)
-biz billing "Billing" : business-specific
-  biz invoice "Invoice" : only it may mark an order invoiced
+    @ internal/smap/model.go#DependentPaths   (where to read the code)
+    @ docs/state.mmd                          (a Mermaid diagram; .mmd or .mermaid)
+biz checkout "Checkout" : turns a cart into an order
+biz invoice "Invoice" : only it may mark an order invoiced
 ext stripe "Stripe" : outside the system
+- biz old_batch "Old batch" : planned removal
 
-invoice -> ledger : post entry      (-> call, ~> async)
+checkout -> order_store : save order
+  | access: write
+invoice -> order_store : read model
+  | access: read
+checkout -> ledger : post entry      (-> call, ~> async; arrows carry transport only)
 
 flow checkout "Checkout" : optional note
-  cart -> invoice : submit order    (steps follow the edges above)
+  | open: which queue carries the order event
+  checkout -> order_store : submit order    (steps follow the edges above)
 
 version declarations
-  Format 1 uses the format supported by Sysmap v0.1.2 as its baseline. Each file may
-  declare format 1 and the stable Sysmap release it was last reviewed with.
-  Put each declaration at most once before map content; do not guess a historical version.
-  Run 'sysmap check --refs' and review this spec before recording a reviewed-with version.
-  Declarations do not prove the map matches the code. Old Sysmap releases ignore these
-  comments and cannot be relied on to reject unsupported future formats.
+  Declare at most once, before map content:
+    # sysmap-format: 2              the format this file is written in; 1 or 2
+    # sysmap-reviewed-with: v0.1.13 the stable release a maintainer last reviewed
+                                    the map with, not its creation version
+  A file without a declaration is read as legacy format 1 with the older, loose
+  metadata attachment. Every mounted file must carry the same format as the root
+  file, and a mount that mixes formats fails to load. Format 1 keeps the legacy
+  data-flow inference described under "stores and data access". Run
+  'sysmap check --refs', compare the map with the code and review this spec before
+  recording a reviewed-with version; declarations do not prove the map matches the
+  code. Old releases ignore these comments and cannot be relied on to reject
+  unsupported future formats.
 
 kinds
   core  shared boundary, used across business nodes
@@ -40,7 +53,50 @@ structure
   (ASCII letters, digits, _ -; a dot is reserved for a node inside a mounted file).
   The title in quotes and the " : description" are optional; a title cannot contain a
   double quote. Draw edges between siblings or at the level that matters; an edge to a
-  node also counts as using its parent. Keep each level to about 5-15 nodes; push detail down.
+  node also counts as using its parent. Keep each level to about 5-15 nodes; push detail
+  down. Nodes and edges go before the first 'flow' line. Indented lines after 'flow'
+  are steps, except format 2 detail/ref metadata before that flow's first step.
+
+marks on nodes and edges
+  + biz refund "Refund"    planned new node
+  ~ core ledger "Ledger"   existing node the change will modify
+  - biz old "Old"          removal; the node's subtree and its edges go on accept
+  + refund -> ledger       planned new edge (format 2)
+  - old -> ledger          planned edge removal (format 2)
+  + and ~ work in every format; a - node and + or - edges need format 2.
+
+metadata lines: | detail and @ refs
+  A '|' detail or '@' ref line attaches to the owner above it. In format 2 the owner
+  rule is exact: the metadata is indented exactly one level under its owner, and an
+  edge's or a flow's metadata must follow the edge or flow line directly. In format 1
+  and in undeclared files the older loose attachment applies: metadata joins the
+  nearest preceding node at any indent. On a flow, metadata must precede the first
+  step; steps carry no metadata of their own.
+
+reserved detail keywords (lowercase, no space before ':')
+  cycle: unverified: open: scope: join: gateway: mirror:   belong to a node
+  store: (format 2) belongs to a node; access: (format 2) belongs to an edge
+  unverified:/open: may also sit under an edge or a flow in format 2
+  A reserved keyword on the wrong owner is an error. Another case or a space before
+  the colon turns the line into plain text; 'check' warns about the near miss.
+
+stores and data access (format 2)
+  A store is a node whose detail says 'store:' followed by non-empty text; the role
+  does not inherit to children. Declare what an edge does to a store on that edge:
+    | access: read | write | readwrite     (once per edge, lowercase)
+  An edge into a store without 'access:' stays an ordinary dependency: the tool never
+  infers reads or writes from it, so it neither feeds the store for joins and write
+  chains nor spreads one writer's change to the store's readers. An 'access:' edge
+  must target a declared store, judged after mounts and binds because a bind may
+  change a stub's role. The arrows only carry transport.
+  'sysmap impact' spreads a write to the store's actual readers (access: read or
+  readwrite) and to the store's outgoing async consumers (store ~> consumer); other
+  write-only peers of the same store are not affected. A node that reads two or more
+  independently fed stores still needs 'scope:' on each store and 'join:' on itself;
+  in format 2 a store is fed by access: write or readwrite edges.
+  Format 1 keeps the legacy inference: an async edge into a core node writes it, a
+  sync edge reads it, and a core node fed by an async edge acts as a store. Declare
+  format 2 to turn the inference off and state data access explicitly.
 
 multi-file maps: mount a whole subsystem
 core ml "ML pipeline" : research to the daily run
@@ -59,7 +115,21 @@ ext platform_pg "Postgres" : shared database
   written or checked alone they stay local. A file may draw edges to its own nodes and to
   the node it mounts, never to an id inside the mounted file: declare a local ext stub in
   the child and bind it here. 'sysmap find <word>' searches ids, titles, descriptions,
-  detail lines and @ refs across the composed map.
+  detail lines and @ refs across the composed map. The mounted file must carry the same
+  format as the mounting map.
+
+@ refs
+  @ path[:line]      (all formats)
+  @ path#Symbol      (format 2)
+  The path is relative to the repository root: the nearest ancestor of the map file that
+  contains .git, else the map file's own directory. Absolute paths, URLs and paths outside
+  the root are refused, and symlinks must resolve inside it. path:line must not pass the
+  end of a regular file. path#Symbol matches a literal whole word (letters, digits and _;
+  #Parse does not match ParseFast) in a regular file, and 'check --refs' prints the lines
+  each successful anchor was found on. A + owner may name code files that do not exist
+  yet; a - owner keeps path safety but its refs no longer need to exist. Diagram refs are
+  not code refs: a missing diagram is an error as soon as it is referenced, also on
+  planned nodes.
 
 diagrams
   Each @ ref whose path ends in .mmd or .mermaid loads a Mermaid diagram file. A node may
@@ -86,18 +156,56 @@ tasks file (--tasks)
   tasks file is an error. The tasks file is view-time only: create it for a change, tick
   it as work goes, and delete it after 'sysmap accept'.
 
+flows
+flow checkout "Checkout" : optional note
+  | open: which queue carries the order event
+  cart -> order_store : submit order
+  Metadata may sit under the flow line in format 2, before the first step; only
+  unverified:/open: belong there. Each step's transport is resolved from the edges it
+  matches: exact from/to matches first, else edges whose endpoints sit inside the step
+  endpoints' subtrees. When the candidates mix both transports, the step's own arrow
+  picks the same-transport edges. A step with no matching edge warns in 'check', prints
+  '? (unresolved)' in 'show', and omits its async flag in the JSON.
+  'show <flow>' prints the steps with file:line and the resolved transport.
+
 reading the outline
   ←N     N nodes outside this one depend on it (a container and its child count once)
   ?N     N unverified: or open: caveat lines on this node; see 'sysmap find --caveats'
   (+N below)   N descendants hidden by the depth limit; use 'sysmap show <id>' or -d to see them
-  show <id...> reads node(s); show --planned reads all + and ~ nodes; show <flow> prints a flow's steps with file:line.
+  show <id...> reads node(s); show --planned reads all +, ~ and - nodes; show <flow>
+  prints a flow's steps with file:line.
 
 planning a change (impact shows up in the page and in 'sysmap impact')
 + biz refund "Refund" : new node, not built yet
 ~ core ledger "Ledger" : existing node that the change will modify
-  Add the edges the new node will have. A + node may already list @ path refs for files it
-  will create. After the change ships, run 'sysmap accept': it checks that no + or ~ node
-  still has an open: caveat or a missing @ ref, then drops + and ~.
+- biz old_batch "Old batch" : removed after the change ships
+  Add the edges the new node will have. A + edge or a - edge (format 2) plans the graph
+  after accept; its unmarked source reads as changed in the report. A - node removes
+  its subtree and every edge that touches it; dependents of a removed shared node are
+  reported wide, dependents of removed business nodes must change too.
+  Adding or changing a declaration inside a removed subtree, or adding an edge to
+  a removed endpoint, is an error. Detaching a mount does not delete its source declarations.
+  To ask 'what if I change X' without editing the file, run 'sysmap impact <id...>
+  [file]': it overlays ~ on the named nodes in memory, keeps existing +, ~ and -
+  marks, and writes nothing. An extensionless file name needs ./ so it is not read as a node id.
+
+accepting a change
+  'sysmap accept' first loads the map with no errors, then gates every marked owner
+  (node, edge), including planned stubs that a bind joins away: no non-empty 'open:'
+  caveat, even on removed owners and descendants of removed nodes. Every '@' code
+  ref of a + or ~ owner must exist inside the repository; refs of a - owner keep
+  only the path-safety rules. A source file that no surviving mount
+  reaches is detached and skips the gates, untouched. It then re-validates the
+  composed post-accept map before writing anything: a dangling flow step, gateway,
+  mirror or bind reference fails the accept — but a flow step that was already
+  unresolved before the accept stays a warning, and only the removal of a step's
+  last matching edge blocks. Files are rewritten one by one; if a write fails
+  halfway, the earlier files are already updated, so re-run 'accept'. Accept cannot
+  write outside the root map's repository; detached or unchanged external sources
+  stay read-only and do not block a local-only accept.
+  Shared edge declarations are decided across surviving mount instances, not
+  detached ones. If some surviving instances retain an edge and others remove it,
+  accept fails before writes: adjust binds or split the shared source.
 
 deliberate dependency cycles
   check warns once per group of nodes that depend on each other in a cycle. If the cycle
@@ -109,32 +217,59 @@ biz a "A"
 
 hedged claims (caveats)
   A detail line starting with unverified: or open: followed by non-empty text marks a
-  caveat on that node, for example:
+  caveat on its owner: a node in every format, an edge or a flow in format 2.
 biz a "A"
   | unverified: no load test yet
-  'sysmap find --caveats' lists the nodes and their caveat lines; outline adds a trailing
-  ?N with N caveat lines on the node. These are reading aids, not warnings.
+  'sysmap find --caveats' lists nodes, edges and flows with their caveat lines; outline
+  adds a trailing ?N with N caveat lines on the node. These are reading aids, not warnings.
+  A non-empty open: caveat blocks 'sysmap accept' on effective marked nodes and
+  edges, including removed subtrees. It does not gate unmarked surviving owners.
+
+gateways and mirrors
+  '| gateway: <id[, id...]>' on a node restricts which nodes may call it directly;
+  'check' warns on any edge that bypasses the gateway subtree. An unknown gateway id is
+  an error. Non-runtime duplicated formulas or rules that two modules implement without
+  a call are declared with '| mirror: <node_id> : <reason>'; 'sysmap impact' surfaces
+  mirrors to sync when either node is marked ~. A malformed mirror line is a warning;
+  an unknown mirror target or a self-referential mirror is an error.
 
 rules checked by 'sysmap check'
   error  unknown node in an edge or flow step, duplicate id, bad indent
          mount path missing, absolute or a URL; mount cycle; bad bind stub or target
+         a mounted file in a different format than the mounting map
+         store: with an empty description or on an edge; access: on a node, more than
+         once, with a value other than read, write or readwrite, or into a non-store
+         a reserved keyword that does not belong on its edge or flow owner
+         flow metadata written after the first step, or in a format 1 file
          a referenced .mmd or .mermaid diagram file is missing
+         duplicate flow id
   warn   a core node depends on a business node
          a business node sits directly inside a shared node (a mounted file's top level
          is judged inside that file, not by the kind of its mount node)
          a flow step with no matching edge
          a dependency cycle between nodes, unless one of them has "| cycle: <reason>"
-         a node that reads two or more independently fed core stores (~>), unless each store
-         has "| scope: <coverage, schedule, basis>" and the reader has "| join: <rule>"
+         a node that reads two or more independently fed stores (format 1: core fed by
+         ~>, format 2: any declared store fed by access: write or readwrite), unless each store has
+         "| scope: <coverage, schedule, basis>" and the reader has "| join: <rule>"
          an edge into a node with "| gateway: <id[, id...]>" from outside the gateway subtree
-         a malformed "| mirror: <id> : <reason>" or empty "| gateway:" line (unknown id is an error)
+         a malformed "| mirror: <id> : <reason>" or empty "| gateway:" line
+         a detail line that looks like a reserved keyword with different case or spacing
   --tasks also warns: a task names an unknown node; a + or ~ node has no task
-  --refs also checks each @ path[:line]: the path must stay inside the repository root,
-         exist (unless the node is marked +), and a line number must not pass the end of
-         a regular file. Paths resolve from the nearest ancestor of the map file that
-         contains .git, or from the map file's own directory.
+  --refs also checks each @ path[:line|#Symbol]: the path must stay inside the repository
+         root, exist (a + owner may name a missing file; a removed owner has safety-only
+         checks), a line number must not pass the end
+         of a regular file, and a #Symbol anchor must occur as a whole word in it.
+         Successful anchors are reported with the lines they were found on.
   --touched <files> also warns when a touched code file belongs to an unmarked node
-         (missing ~) or is not covered by any @ ref in the map.
+         (missing ~) or is not covered by any @ ref in the map. --coverage reports only
+         the uncovered case, so it can gate CI after 'accept'; it requires --touched.
+  --strict exits 1 when any diagnostic exists, warning or error; --json prints one
+         machine-readable report and keeps the exit rules.
+
+command notes
+  'sysmap find <query>' with no match prints a notice to stderr, exits 0 and writes
+  nothing to stdout. 'show' and 'outline' suggest the closest ids for an unknown id.
+  'sysmap impact <id...> [file]' is the what-if form: it marks nodes ~ in memory only.
 
 viewer deep links (URL hash on sysmap serve / build page)
   #n=<id>        open <id>'s parent level, highlight <id> on the canvas, and show its detail rail

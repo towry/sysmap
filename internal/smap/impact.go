@@ -2,6 +2,7 @@ package smap
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -24,9 +25,11 @@ type PlanItem struct {
 	Dependents []string          `json:"dependents"`
 	// Paths gives, for each existing dependent, the chain from it to this node, so a viewer can
 	// say who a node is affected by and through which nodes: ["checkout","payment","ledger"].
-	Paths map[string][]string `json:"paths"`
-	Flows []string            `json:"flows"`
-	Notes []Note              `json:"notes"`
+	Paths   map[string][]string       `json:"paths"`
+	Reasons map[string]DependencyPath `json:"reasons"`
+	Wired   []string                  `json:"wired"`
+	Flows   []string                  `json:"flows"`
+	Notes   []Note                    `json:"notes"`
 }
 
 // Note is a warning about a planned node. The viewer words it from Code; Text is for the CLI.
@@ -66,14 +69,28 @@ type Summary struct {
 	ChangedBiz  []string `json:"changedBiz"`
 	ChangedExt  []string `json:"changedExt"`
 	NewOther    []string `json:"newOther"`
+	Removed     []string `json:"removed"`
 	Reused      []string `json:"reused"`  // distinct unmarked shared (core) nodes that planned nodes depend on
 	Wired       []string `json:"wired"`   // unmarked existing nodes with a direct edge to a new (+) node, so they must change too
 	Inspect     []string `json:"inspect"` // other existing nodes reached by the planned change (Affected minus Wired)
 }
 
+// WhatIf overlays a change in memory without overwriting existing plan marks.
+func (m *Model) WhatIf(id string) error {
+	id = m.resolve(id)
+	n := m.Nodes[id]
+	if n == nil {
+		return m.unknownID(id, false)
+	}
+	if n.Mark == "" {
+		n.Mark = "~"
+	}
+	return nil
+}
+
 func (m *Model) Impact() Impact {
 	imp := Impact{Level: "none", Verdict: "No planned nodes. Mark a node with `+` (new) or `~` (changed) to see its impact.", Items: []PlanItem{}, Affected: []string{},
-		Summary: Summary{ChangedCore: []string{}, NewCore: []string{}, ChangedBiz: []string{}, ChangedExt: []string{}, NewOther: []string{}, Reused: []string{}, Wired: []string{}, Inspect: []string{}}}
+		Summary: Summary{ChangedCore: []string{}, NewCore: []string{}, ChangedBiz: []string{}, ChangedExt: []string{}, NewOther: []string{}, Removed: []string{}, Reused: []string{}, Wired: []string{}, Inspect: []string{}}}
 	affected := map[string]bool{}
 	wired := map[string]bool{}
 	rank := map[string]int{"none": 0, "extension": 1, "contained": 2, "wide": 3}
@@ -83,22 +100,72 @@ func (m *Model) Impact() Impact {
 		}
 	}
 
+	before, after := m.planGraph(false), m.planGraph(true)
+	marks := map[string]string{}
+	eligible := map[string]bool{}
+	for _, id := range m.Order {
+		// A detached source keeps its plan declarations, but accepting this root
+		// does not apply them. The mount itself belongs to its parent source.
+		eligible[id] = !m.removed(m.Nodes[m.RootOf(id)].Parent)
+		if eligible[id] {
+			marks[id] = m.Nodes[id].Mark
+		}
+	}
+	for _, graph := range []*Model{before, after} {
+		for _, e := range graph.Edges {
+			if e.Mark != "" && eligible[e.From] && marks[e.From] == "" {
+				marks[e.From] = "~"
+			}
+		}
+	}
 	for _, id := range m.Order {
 		n := m.Nodes[id]
-		if n.Mark == "" {
+		mark := marks[id]
+		if mark == "" {
 			continue
 		}
-		item := PlanItem{ID: id, Mark: n.Mark, Kind: n.Kind, Title: n.Title,
+		item := PlanItem{ID: id, Mark: mark, Kind: n.Kind, Title: n.Title,
 			File: n.File, Line: n.Line, Refs: append([]string(nil), n.Refs...), Caveats: caveatLines(n), Mirrors: m.MirrorsFor(id),
-			ReusesCore: []string{}, DependsBiz: []string{}, DependsExt: []string{}, Dependents: []string{}, Paths: map[string][]string{}, Flows: []string{}, Notes: []Note{}}
+			ReusesCore: []string{}, DependsBiz: []string{}, DependsExt: []string{}, Dependents: []string{}, Paths: map[string][]string{}, Reasons: map[string]DependencyPath{}, Wired: []string{}, Flows: []string{}, Notes: []Note{}}
 
-		paths := m.DependentPaths(id)
+		paths := map[string]DependencyPath{}
 		depSet := map[string]bool{}
-		for _, d := range m.Dependents(id) {
-			if m.Nodes[d].Mark == "" {
+		relevantEdges := map[*Model][]Edge{}
+		if mark != "+" {
+			for d, p := range before.dependentPaths(id) {
+				depSet[d] = true
+				relevantEdges[before] = append(relevantEdges[before], p.Edges...)
+				if p.dataSink {
+					continue
+				}
+				p.Graph = "before"
+				paths[d] = p
+			}
+		}
+		if mark != "-" {
+			for d, p := range after.dependentPaths(id) {
+				depSet[d] = true
+				relevantEdges[after] = append(relevantEdges[after], p.Edges...)
+				if p.dataSink {
+					continue
+				}
+				p.Graph = "after"
+				paths[d] = p
+			}
+		}
+		var dependents []string
+		for d := range paths {
+			dependents = append(dependents, d)
+		}
+		sort.Strings(dependents)
+		for _, d := range dependents {
+			if marks[d] == "" && !m.removed(d) {
 				depSet[d] = true
 				item.Dependents = append(item.Dependents, d)
-				item.Paths[d] = paths[d]
+				item.Reasons[d] = paths[d]
+				for _, h := range paths[d].Hops {
+					item.Paths[d] = append(item.Paths[d], h.ID)
+				}
 				if sc := DetailValue(m.Nodes[d], "scope:"); sc != "" {
 					if item.Scopes == nil {
 						item.Scopes = map[string]string{}
@@ -108,11 +175,21 @@ func (m *Model) Impact() Impact {
 			}
 		}
 
-		fanOut := m.FanOut(id)
-		for _, to := range fanOut {
+		dependencies := map[string]bool{}
+		if mark != "+" {
+			for _, to := range before.FanOut(id) {
+				dependencies[to] = true
+			}
+		}
+		if mark != "-" {
+			for _, to := range after.FanOut(id) {
+				dependencies[to] = true
+			}
+		}
+		for _, to := range sortedKeys(dependencies) {
 			switch m.Nodes[to].Kind {
 			case Core:
-				if !depSet[to] {
+				if !depSet[to] && marks[to] == "" && !m.removed(to) {
 					item.ReusesCore = append(item.ReusesCore, to)
 				}
 			case Biz:
@@ -126,33 +203,59 @@ func (m *Model) Impact() Impact {
 		}
 		for _, d := range item.Dependents {
 			affected[d] = true
-			if n.Mark == "+" {
-				if len(item.Paths[d]) == 2 {
-					wired[d] = true // an existing node that directly points at a new one has to be edited
+			if mark == "+" || mark == "-" {
+				graph := before
+				if mark == "+" {
+					graph = after
+				}
+				for _, pos := range graph.idx().out[d] {
+					if graph.InSubtree(graph.Edges[pos].To, id) {
+						wired[d] = true
+						item.Wired = append(item.Wired, d)
+						break
+					}
 				}
 				raise("contained")
 			}
 		}
-		touched := map[string]bool{id: true}
-		for _, d := range item.Dependents {
-			touched[d] = true
-		}
-		for _, f := range m.Flows {
-			for _, s := range f.Steps {
-				if m.touches(touched, s.From) || m.touches(touched, s.To) {
-					item.Flows = append(item.Flows, f.ID)
-					break
+		touchedFlows := map[string]bool{}
+		for _, graph := range []*Model{before, after} {
+			if (graph == before && mark == "+") || (graph == after && mark == "-") {
+				continue
+			}
+			for _, f := range graph.Flows {
+				for _, s := range f.Steps {
+					touched := graph.InSubtree(s.From, id) || graph.InSubtree(s.To, id)
+					for _, candidate := range graph.stepEdges(s) {
+						if graph.InSubtree(candidate.From, id) || graph.InSubtree(candidate.To, id) {
+							touched = true
+						}
+						for _, e := range relevantEdges[graph] {
+							if e.From == candidate.From && e.To == candidate.To && e.Async == candidate.Async && e.Label == candidate.Label {
+								touched = true
+							}
+						}
+					}
+					if touched {
+						touchedFlows[f.ID] = true
+						break
+					}
 				}
 			}
 		}
-		if n.Mark == "+" && len(fanOut) == 0 {
+		for _, f := range m.Flows {
+			if touchedFlows[f.ID] {
+				item.Flows = append(item.Flows, f.ID)
+			}
+		}
+		if mark == "+" && len(dependencies) == 0 {
 			item.Notes = append(item.Notes, Note{Code: "no-dependency"})
 		}
 
 		switch {
-		case n.Mark == "~" && n.Kind == Core:
+		case (mark == "~" || mark == "-") && n.Kind == Core:
 			raise("wide")
-		case n.Mark == "+" && n.Kind == Core, n.Mark == "~":
+		case mark == "+" && n.Kind == Core, mark == "~", mark == "-":
 			raise("contained")
 		default:
 			raise("extension")
@@ -173,13 +276,43 @@ func (m *Model) Impact() Impact {
 	return imp
 }
 
-func (m *Model) touches(set map[string]bool, id string) bool {
-	for k := range set {
-		if m.InSubtree(id, k) {
+func (m *Model) removed(id string) bool {
+	return m.markedAncestor(id, "-")
+}
+
+func (m *Model) markedAncestor(id, mark string) bool {
+	for n := m.Nodes[id]; n != nil; n = m.Nodes[n.Parent] {
+		if n.Mark == mark {
 			return true
 		}
 	}
 	return false
+}
+
+// Keep the pre-change and accepted graphs separate so no reported chain can
+// splice a removed edge together with a newly added edge.
+func (m *Model) planGraph(after bool) *Model {
+	g := *m
+	g.index, g.Edges, g.Flows = nil, nil, nil
+	for _, e := range m.Edges {
+		if after {
+			if e.Mark == "-" || m.removed(e.Scope) || m.removed(e.From) || m.removed(e.To) {
+				continue
+			}
+		} else {
+			if e.Mark == "+" || m.markedAncestor(e.Scope, "+") || m.markedAncestor(e.From, "+") || m.markedAncestor(e.To, "+") {
+				continue
+			}
+		}
+		g.Edges = append(g.Edges, e)
+	}
+	for _, f := range m.Flows {
+		if (after && m.removed(f.Scope)) || (!after && m.markedAncestor(f.Scope, "+")) {
+			continue
+		}
+		g.Flows = append(g.Flows, f)
+	}
+	return &g
 }
 
 // summarize fills imp.Summary from the plan items.
@@ -191,11 +324,13 @@ func (m *Model) summarize(imp *Impact) {
 	reused := map[string]bool{}
 	for _, it := range imp.Items {
 		for _, c := range it.ReusesCore {
-			if m.Nodes[c] != nil && m.Nodes[c].Mark == "" && !affected[c] {
+			if !affected[c] {
 				reused[c] = true
 			}
 		}
 		switch {
+		case it.Mark == "-":
+			imp.Summary.Removed = append(imp.Summary.Removed, it.ID)
 		case it.Mark == "~" && it.Kind == Core:
 			imp.Summary.ChangedCore = append(imp.Summary.ChangedCore, it.ID)
 		case it.Mark == "+" && it.Kind == Core:
@@ -214,6 +349,9 @@ func (m *Model) summarize(imp *Impact) {
 func verdict(imp Impact) string {
 	s := imp.Summary
 	var parts []string
+	if len(s.Removed) > 0 {
+		parts = append(parts, "removes node(s) "+strings.Join(s.Removed, ", "))
+	}
 	if len(s.ChangedCore) > 0 {
 		parts = append(parts, fmt.Sprintf("changes shared node(s) %s", strings.Join(s.ChangedCore, ", ")))
 	}
@@ -242,7 +380,11 @@ func verdict(imp Impact) string {
 		parts = append(parts, fmt.Sprintf("reuses shared node(s) %s (unchanged)%s", strings.Join(s.Reused, ", "), tail))
 	}
 	if len(s.Wired) > 0 {
-		parts = append(parts, fmt.Sprintf("existing node(s) %s depend on the new node(s) and must change too", strings.Join(s.Wired, ", ")))
+		target := "new node(s)"
+		if len(s.Removed) > 0 {
+			target = "added or removed node(s)"
+		}
+		parts = append(parts, fmt.Sprintf("existing node(s) %s depend on the %s and must change too", strings.Join(s.Wired, ", "), target))
 	}
 	if len(s.Inspect) > 0 {
 		parts = append(parts, fmt.Sprintf("inspect existing dependent(s) %s", strings.Join(s.Inspect, ", ")))
@@ -307,7 +449,7 @@ func (imp Impact) TextWithTasks(ownTasks map[string][]Task) string {
 		if len(it.Dependents) > 0 {
 			var mustChange, toInspect []string
 			for _, d := range it.Dependents {
-				if it.Mark == "+" && wired[d] && len(it.Paths[d]) == 2 {
+				if wired[d] && slices.Contains(it.Wired, d) {
 					mustChange = append(mustChange, d)
 				} else {
 					toInspect = append(toInspect, d)

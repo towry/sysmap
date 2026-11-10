@@ -23,9 +23,20 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - name: Format
+        run: test -z "$(gofmt -l .)"
       - name: Vet
         run: go vet ./...
       - name: Test
-        run: go test ./...
+        run: go test -count=1 -race ./...
       - name: Build
         run: go build -o sysmap .
+      - name: Map references
+        run: |
+          ./sysmap check --refs examples/shop.smap
+          ./sysmap check --refs system.smap
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Viewer behavior
+        run: node --test internal/smap/viewer_test.mjs
