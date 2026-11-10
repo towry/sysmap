@@ -179,11 +179,11 @@ func TestTaskSourceChangesTheVersion(t *testing.T) {
 func TestViewerWithoutTasksKeepsTheExactBaseline(t *testing.T) {
 	m := mustParse(t, shop)
 	page := m.HTML("src", nil, false)
-	if len(page) != 155390 || fmt.Sprintf("%x", sha256.Sum256(page)) != "54477475cca5f5beaf01db57388b1bca3b8e95d233adb995364cfbb2f14fbb74" {
+	if len(page) != 166590 || fmt.Sprintf("%x", sha256.Sum256(page)) != "5d867d83ed887667f33ef959ed08ee5bf12d13d7d41778224db4027598871778" {
 		t.Fatalf("no-tasks page changed: len=%d sha=%x", len(page), sha256.Sum256(page))
 	}
 	js := m.JSON("src", nil)
-	if len(js) != 2712 || fmt.Sprintf("%x", sha256.Sum256(js)) != "599bce334e3fb3da80a779ca02f345c73804a05d03c1a116d84e2c293d488dcf" {
+	if len(js) != 2855 || fmt.Sprintf("%x", sha256.Sum256(js)) != "33ff4a0a0f0d25c341bc9156560330993da7b7811cd479aa43cdeb96ae43c00c" {
 		t.Fatalf("no-tasks JSON changed: len=%d sha=%x", len(js), sha256.Sum256(js))
 	}
 }

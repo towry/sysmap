@@ -21,7 +21,7 @@
   --bg:#ffffff;--card:#fafafa;--bg2:#f3f3f3;--ui:#e4e4e4;--ui2:#d6d6d6;--ui3:#bdbdbd;
   --tx:#222222;--tx2:#5c5c5c;--tx3:#a3a3a3;
   --core:#1a7f77;--core-tx:#16706a;--biz:#c2570c;--biz-tx:#a64a0a;--ext:#5c5c5c;
-  --new:#26803a;--chg:#c9420c;--accent:#7d4ff0;--focus:#1b6ef3;--node:#ffffff;--edge:#8b8b8b;
+  --new:#26803a;--chg:#c9420c;--del:#b32648;--accent:#7d4ff0;--focus:#1b6ef3;--node:#ffffff;--edge:#8b8b8b;
   --sans:ui-sans-serif,-apple-system,"SF Pro Text","PingFang SC","Noto Sans CJK SC",InterVariable,Inter,"Segoe UI",system-ui,sans-serif;
   --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
 }
@@ -29,7 +29,7 @@
   --bg:#101010;--card:#151515;--bg2:#1c1c1c;--ui:#333333;--ui2:#444444;--ui3:#5a5a5a;
   --tx:#dadada;--tx2:#b3b3b3;--tx3:#777777;
   --core:#3fb3a8;--core-tx:#4cc2b7;--biz:#e8903f;--biz-tx:#eb9f58;--ext:#b3b3b3;
-  --new:#5fb878;--chg:#ef6c4d;--accent:#a68af9;--focus:#5b9bff;--node:#1c1c1c;--edge:#6b6b6b;
+  --new:#5fb878;--chg:#ef6c4d;--del:#f382a1;--accent:#a68af9;--focus:#5b9bff;--node:#1c1c1c;--edge:#6b6b6b;
 }
 *{box-sizing:border-box}
 html,body{height:100%;margin:0}
@@ -161,6 +161,10 @@ h1{font-size:22px;line-height:1.25;font-weight:700;letter-spacing:-.01em;margin:
 #edges,#pills{position:absolute;left:0;top:0;pointer-events:none;overflow:visible}
 .edge{fill:none;stroke:var(--edge)}
 .edge.hot{stroke:var(--tx)}
+.edge.plan-new{stroke:var(--new)}
+.edge.plan-del{stroke:var(--del)}
+.edge.plan-mixed{stroke:var(--accent)}
+.edge.unknown{stroke-dasharray:2 5}
 #ar path{fill:var(--edge)}#arh path{fill:var(--tx)}
 .pill{fill:var(--bg);stroke:var(--ui3);pointer-events:auto}
 .pill.step{fill:var(--tx);stroke:var(--tx)}
@@ -176,6 +180,8 @@ h1{font-size:22px;line-height:1.25;font-weight:700;letter-spacing:-.01em;margin:
 .node.dim,.node.ghost.dim{opacity:.45}
 .node.m-new{outline:2px solid var(--new);outline-offset:2px}
 .node.m-chg{outline:2px solid var(--chg);outline-offset:2px}
+.node.m-del{outline:2px dashed var(--del);outline-offset:2px}
+.node.m-del .title{text-decoration:line-through}
 /* --inv is 1/zoom (set from the panzoom event), so the ring keeps its on-screen weight when the map is zoomed out */
 .node.sel{outline:calc(2px * var(--inv,1)) solid var(--accent);outline-offset:calc(2px * var(--inv,1));box-shadow:0 0 0 calc(7px * var(--inv,1)) color-mix(in srgb,var(--accent) 22%,transparent),0 calc(8px * var(--inv,1)) calc(22px * var(--inv,1)) color-mix(in srgb,var(--accent) 30%,transparent)}
 .node.sel .title{color:var(--accent)}
@@ -191,6 +197,7 @@ h1{font-size:22px;line-height:1.25;font-weight:700;letter-spacing:-.01em;margin:
 .tag{font-size:12px;font-weight:600;line-height:18px;padding:0 6px;border-radius:4px;white-space:nowrap;flex:none}
 .tag.new{background:var(--new);color:var(--bg)}
 .tag.chg{background:var(--chg);color:var(--bg)}
+.tag.del{background:var(--del);color:var(--bg);text-decoration:line-through}
 .tag.centre{background:var(--accent);color:var(--bg)}
 .tag.hit{border:1px solid var(--chg);color:var(--chg);line-height:16px}
 
@@ -270,9 +277,9 @@ h1{font-size:22px;line-height:1.25;font-weight:700;letter-spacing:-.01em;margin:
 <symbol id="i-moon" viewBox="0 0 16 16"><path d="M13.25 9.6A5.5 5.5 0 0 1 6.4 2.75a5.5 5.5 0 1 0 6.85 6.85z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></symbol>
 </defs></svg>
 <div id="app">
-  <nav id="side" aria-label="导航">
-    <div class="brand"><b id="sysTitle"></b><button class="btn icon" id="searchToggle" aria-label="搜索节点" aria-controls="searchBox" aria-expanded="false" title="搜索节点 (/)"><svg class="ic" width="14" height="14" aria-hidden="true"><use href="#i-search"/></svg></button><button class="btn" id="menu" aria-expanded="false">目录</button><button id="theme" class="switch" role="switch" aria-label="深色主题"></button></div>
-    <div class="search" id="searchBox" role="search" hidden><svg class="ic" width="14" height="14" aria-hidden="true"><use href="#i-search"/></svg><input id="search" placeholder="搜索节点" aria-label="搜索节点"><button class="search-clear" id="searchClear" type="button" aria-label="清空搜索" title="清空搜索" hidden>×</button></div>
+  <nav id="side" data-label="navigation">
+    <div class="brand"><b id="sysTitle"></b><button class="btn icon" id="searchToggle" aria-controls="searchBox" aria-expanded="false"><svg class="ic" width="14" height="14" aria-hidden="true"><use href="#i-search"/></svg></button><button class="btn" id="menu" aria-expanded="false" data-text="menu"></button><button class="btn" id="language"></button><button id="theme" class="switch" role="switch" data-label="darkTheme"></button></div>
+    <div class="search" id="searchBox" role="search" hidden><svg class="ic" width="14" height="14" aria-hidden="true"><use href="#i-search"/></svg><input id="search" data-label="search"><button class="search-clear" id="searchClear" type="button" data-label="clearSearch" data-title="clearSearch" hidden>×</button></div>
     <div class="search-status" id="searchStatus" role="status" aria-live="polite" hidden></div>
     <button id="warn" hidden></button>
     <div id="impactList"></div>
@@ -283,12 +290,25 @@ h1{font-size:22px;line-height:1.25;font-weight:700;letter-spacing:-.01em;margin:
     <div id="banner"></div>
     <div id="top">
       <div id="crumbs"></div>
-      <div class="titlerow"><span class="navbtns"><button class="btn icon" id="back" aria-label="后退 (Alt+←)" title="后退 (Alt+←)"><svg class="ic" width="14" height="14"><use href="#i-back"/></svg></button><button class="btn icon" id="fwd" aria-label="前进 (Alt+→)" title="前进 (Alt+→)"><svg class="ic" width="14" height="14"><use href="#i-chev"/></svg></button></span><h1 id="scopeTitle"></h1><span id="lead"></span><span id="stats"></span></div>
+      <div class="titlerow"><span class="navbtns"><button class="btn icon" id="back" data-label="back" data-title="back"><svg class="ic" width="14" height="14"><use href="#i-back"/></svg></button><button class="btn icon" id="fwd" data-label="forward" data-title="forward"><svg class="ic" width="14" height="14"><use href="#i-chev"/></svg></button></span><h1 id="scopeTitle"></h1><span id="lead"></span><span id="stats"></span></div>
     </div>
     <section id="card">
-      <div id="diagramBar" hidden><span class="lab">Mermaid 图</span><code id="diagramPath"></code><button class="btn" id="toggleSidebars" aria-controls="side detail" aria-expanded="true">隐藏侧栏</button><button class="btn" id="backToMap">返回架构图 <span class="lab">Esc</span></button></div>
+      <div id="diagramBar" hidden><span class="lab" data-text="diagram"></span><code id="diagramPath"></code><button class="btn" id="toggleSidebars" aria-controls="side detail" aria-expanded="true"></button><button class="btn" id="backToMap"><span data-text="backMap"></span> <span class="lab">Esc</span></button></div>
       <div id="viewport"><div id="canvas"><div id="areas"></div><svg id="edges"></svg><div id="nodes"></div><svg id="pills"></svg><div id="diagramPane" class="pele-theme" hidden></div></div></div>
-      <div class="cardfoot"><span class="lg"><i style="border-color:var(--core);background:color-mix(in srgb,var(--core) 14%,var(--node))"></i>通用边界</span><span class="lg"><i style="border-color:var(--biz);background:color-mix(in srgb,var(--biz) 14%,var(--node))"></i>业务节点</span><span class="lg"><i style="border-color:var(--ext);border-style:dashed"></i>外部系统</span><span class="lg"><i style="border-color:var(--new)"></i>计划新增</span><span class="lg"><i style="border-color:var(--chg)"></i>计划修改</span><span class="lg" title="线上的数字是这两块之间的依赖条数;线从依赖方指向被依赖方"><i class="cnt">2</i>线上数字 = 依赖条数</span><div id="tools">        <span id="hops" hidden><button class="btn" data-hops="1">1 步</button><button class="btn" data-hops="2">2 步</button><button class="btn" data-hops="3">3 步</button></span>        <button class="btn" id="impactOff" hidden>退出这个视图</button>        <button class="btn" id="outer" aria-pressed="false" title="同时画出这一层之外、与它有关联的节点">层外关联</button>        <button class="btn icon" data-zoom="-" aria-label="缩小"><svg class="ic" width="14" height="14"><use href="#i-minus"/></svg></button><output id="zlabel"></output><button class="btn icon" data-zoom="+" aria-label="放大"><svg class="ic" width="14" height="14"><use href="#i-plus"/></svg></button><button class="btn" data-zoom="auto" title="默认大小;图太宽时缩小(不小于 75%)">默认</button><button class="btn" data-zoom="fit" title="把整张图放进窗口"><svg class="ic" width="14" height="14"><use href="#i-fit"/></svg>适应</button>      </div></div>
+      <div class="cardfoot">
+        <span class="lg"><i style="border-color:var(--core)"></i><span data-text="coreNode"></span></span>
+        <span class="lg"><i style="border-color:var(--biz)"></i><span data-text="bizNode"></span></span>
+        <span class="lg"><i style="border-color:var(--ext);border-style:dashed"></i><span data-text="extNode"></span></span>
+        <span class="lg"><i style="border-color:var(--new)"></i><span data-text="plannedAdd"></span></span>
+        <span class="lg"><i style="border-color:var(--chg)"></i><span data-text="plannedChange"></span></span>
+        <span class="lg"><i style="border-color:var(--del);border-style:dashed"></i><span data-text="plannedRemove"></span></span>
+        <span class="lg" data-title="edgeLegendTip"><i class="cnt">2</i><span data-text="edgeLegend"></span></span>
+        <div id="tools"><span id="hops" hidden><button class="btn" data-hops="1"></button><button class="btn" data-hops="2"></button><button class="btn" data-hops="3"></button></span>
+          <button class="btn" id="impactOff" data-text="exitView" hidden></button><button class="btn" id="outer" aria-pressed="false" data-title="outerTip" data-text="outer"></button>
+          <button class="btn icon" data-zoom="-" data-label="zoomOut"><svg class="ic" width="14" height="14"><use href="#i-minus"/></svg></button><output id="zlabel"></output><button class="btn icon" data-zoom="+" data-label="zoomIn"><svg class="ic" width="14" height="14"><use href="#i-plus"/></svg></button>
+          <button class="btn" data-zoom="auto" data-title="defaultTip" data-text="defaultView"></button><button class="btn" data-zoom="fit" data-title="fitTip"><svg class="ic" width="14" height="14"><use href="#i-fit"/></svg><span data-text="fit"></span></button>
+        </div>
+      </div>
     </section>
   </main>
   <aside id="detail"></aside>
@@ -297,17 +317,189 @@ h1{font-size:22px;line-height:1.25;font-weight:700;letter-spacing:-.01em;margin:
 <script>__DAGRE__</script>
 <script>__PANZOOM__</script>
 __PELE_SCRIPT__
+<script id="viewer-language">
+// All viewer-owned copy lives here; map text is never passed through translation.
+const MESSAGES = {
+  added: ["Added", "新增"], changed: ["Changed", "修改"], removed: ["Removed", "移除"],
+  languageButton: ["中文", "EN"], languageSwitch: ["切换为中文", "Switch to English"],
+  mustChange: ["Must change", "要一起改"], inspect: ["Inspect", "需检查"],
+  viaContainer: ["Via container", "通过上级区域"], viaStore: ["Via shared store", "经共享存储"],
+  core: ["Shared", "通用"], biz: ["Business", "业务"], ext: ["External", "外部"],
+  coreNode: ["Shared boundary", "通用边界"], bizNode: ["Business node", "业务节点"], extNode: ["External system", "外部系统"],
+  plannedAdd: ["Planned addition", "计划新增"], plannedChange: ["Planned change", "计划修改"], plannedRemove: ["Planned removal", "计划移除"],
+  navigation: ["Navigation", "导航"], search: ["Search nodes", "搜索节点"], closeSearch: ["Close search", "关闭搜索"], clearSearch: ["Clear search", "清空搜索"],
+  menu: ["Outline", "目录"], darkTheme: ["Dark theme", "深色主题"], lightTheme: ["Switch to light", "切换到浅色"], darkSwitch: ["Switch to dark", "切换到深色"],
+  back: ["Back (Alt+←)", "后退 (Alt+←)"], forward: ["Forward (Alt+→)", "前进 (Alt+→)"],
+  diagram: ["Mermaid diagram", "Mermaid 图"], hideSidebars: ["Hide sidebars", "隐藏侧栏"], showSidebars: ["Show sidebars", "显示侧栏"], backMap: ["Back to map", "返回架构图"],
+  edgeLegend: ["Number = dependencies", "线上数字 = 依赖条数"], edgeLegendTip: ["Arrows follow actual edges; + added, − removed, = unchanged. Mixed plans retain each count.", "箭头沿实际连线方向；+ 新增，− 移除，= 未改动；混合计划保留各类数量。"],
+  hops: ["{n} hops", "{n} 步"], exitView: ["Exit view", "退出这个视图"], outer: ["Outside links", "层外关联"], outerTip: ["Include connected nodes outside this level", "同时画出这一层之外、与它有关联的节点"],
+  zoomOut: ["Zoom out", "缩小"], zoomIn: ["Zoom in", "放大"], defaultView: ["Default", "默认"], defaultTip: ["Default size; shrink wide maps (minimum 75%)", "默认大小；图太宽时缩小（不小于 75%）"], fit: ["Fit", "适应"], fitTip: ["Fit the whole map in the window", "把整张图放进窗口"],
+  system: ["System", "系统"], systemMap: ["System map", "系统地图"], centre: ["Centre", "中心"], outside: ["Outside", "层外"], top: ["Top level", "顶层"],
+  dependencies: ["{n} dependencies", "{n} 条依赖"], depended: ["{n} dependents", "被 {n} 个依赖"], childrenTip: ["{n} children; click here or double-click to enter", "包含 {n} 个子节点，点这里或双击进入"], emptyLevel: ["No nodes at this level", "这一层还没有节点"], noMatches: ["No matching nodes", "没有匹配的节点"], found: ["{n} nodes found", "找到 {n} 个节点"],
+  hoodView: ["Neighbourhood view", "邻域视图"], joinView: ["Multi-source join view", "多源汇合链路视图"], flowView: ["Flow view", "流程视图"], impactView: ["Impact view", "影响视图"],
+  hoodTitle: ["{title}: within {n} hops", "「{title}」周围 {n} 步"], joinTitle: ["{title}: source writes and joins", "「{title}」的多源数据写入与汇合链路"], impactTitle: ["Impact of {title}", "「{title}」的影响范围"], allImpact: ["Impact of all planned changes", "全部计划改动的影响范围"],
+  transportHelp: ["Solid → sync; dashed ~> async; ? unresolved transport. Boxes group subsystems.", "实线 → 同步，虚线 ~> 异步，? 传输方式未确定；外框为子系统容器。"], impactHelp: ["Actual evidence edges; boxes group areas. + added, − removed, = unchanged.", "按实际证据连线；外框为所属区域。+ 新增，− 移除，= 未改动。"],
+  nodes: ["{n} nodes", "{n} 个节点"], stepsNodes: ["{steps} steps · {nodes} nodes", "{steps} 个步骤 · {nodes} 个节点"], mustCount: ["{n} must change", "{n} 个要一起改"], inspectCount: ["{n} to inspect", "{n} 个关联节点需检查"], noExisting: ["No existing nodes changed", "不改动任何已有节点"], mapStats: ["{nodes} nodes · {edges} dependencies · {flows} flows", "{nodes} 个节点 · {edges} 条依赖 · {flows} 个业务流程"],
+  viewCanvas: ["View on canvas", "在画布上看"], flows: ["Business flows", "业务流程"], direct: ["Direct", "直接"], via: ["Via {title}", "经 {title}"],
+  cause: ["{node} is affected by {change} ({mark}): {path}. {action}.", "「{node}」受「{change}」（{mark}）影响：{path}。{action}。"],
+  reason: ["Reason", "原因"], confirm: ["Confirm", "需要确认"], wiredHelp: ["Update this dependent to accommodate the planned addition or removal; mark it ~ in the map.", "请同步调整此依赖方以适配计划新增或移除，并在地图中标记 ~。"], inspectHelp: ["Check whether the upstream change propagates here; unchanged interfaces or isolation may need no code change.", "确认上游改动是否会传播到这里；接口未变或已被隔离时可能无需改代码。"],
+  whyMust: ["Why must this change?", "为什么标为「要一起改」"], whyInspect: ["Why inspect this node?", "为什么标为「需检查」"], before: ["Before plan", "计划前"], after: ["After plan", "计划后"], jumpTip: ["Jump to this node's level", "切换到这个节点所在的层"],
+  extension: ["Extension only", "只是扩展"], contained: ["Local impact", "影响局部"], wide: ["Shared boundary impact", "影响通用边界"],
+  changedCore: ["Changed shared nodes: {names}", "修改通用节点：{names}"], newCore: ["New shared boundaries: {names}", "新增通用边界：{names}"], changedBiz: ["Changed business nodes: {names}", "修改业务节点：{names}"], changedExt: ["Changed external systems: {names}", "修改外部系统：{names}"], newOther: ["Added nodes: {names}", "新增节点：{names}"], removedNodes: ["Removed nodes: {names}", "移除节点：{names}"], reused: ["Reused shared nodes (unchanged): {names}", "复用通用节点（不改动）：{names}"], wiredNames: ["Must change: {names}", "要一起改：{names}"], inspectNames: ["Inspect related nodes: {names}", "需检查关联节点：{names}"],
+  crossArea: ["Note: depends on business node {node} in another area ({area})", "注意：依赖其他区域（{area}）的业务节点 {node}"], noDeps: ["Note: no dependencies declared; shared reuse is unknown", "注意：没有声明任何依赖，看不出复用了哪些通用节点"],
+  reuseCore: ["Reused shared nodes (unchanged): ", "复用通用节点（不改动）："], plannedCore: ["Depends on planned shared nodes: ", "依赖本次改动的通用节点："], dependsBiz: ["Business dependencies: ", "依赖业务节点："], dependsExt: ["External dependencies: ", "依赖外部系统："], touchedFlows: ["Flows touched: ", "涉及流程："], impactPaths: ["View impact paths", "在画布上看影响路径"], planImpact: ["Planned impact", "计划改动的影响"],
+  joinRule: ["Join rule (join):", "本节点汇合规则 (join)："], missingJoin: ["Missing | join: — verify store scopes and refresh cycles below", "缺少 | join: 声明 — 请核对下方各存储的范围与同步周期"], scopeRule: ["Scope (scope):", "范围与口径 (scope)："], missingScope: ["Missing | scope:", "缺少 | scope: 声明"], writeChain: ["Write chain", "写入链路"], joinCheck: ["Multi-source join check ({n} independently written stores)", "多源数据汇合核对（{n} 份独立写入存储）"], joinCanvas: ["View join chains on canvas", "在画布上展开多源汇合链路"],
+  steps: ["Steps", "步骤"], exitFlow: ["Exit flow view", "退出流程视图"], joinPoints: ["Multi-source join points", "多源数据汇合点"], joins: ["Joins", "汇合"], currentFile: ["Current file", "当前文件"], undeclared: ["Not declared", "未声明"], unknown: ["Unknown", "未知"], formatVersion: ["Format: {format} · Reviewed with: {reviewed}", "格式：{format} · 维护版本：{reviewed}"],
+  staleRead: ["Cannot read the current file; version information is from the last usable snapshot.", "无法读取当前文件，版本信息来自上一个可用快照。"], staleErrors: ["The file has errors; version information reflects the last usable snapshot, not the current file.", "文件存在错误，版本信息来自上一个可用快照，不代表当前文件状态。"], overview: ["Overview", "总览"], kindStats: ["{core} shared nodes, {biz} business nodes, {ext} external systems.", "{core} 个通用节点，{biz} 个业务节点，{ext} 个外部系统。"], hubs: ["Most depended-on shared nodes", "被依赖最多的通用节点"], maintenance: ["Version and maintenance", "版本与维护"], snapshot: ["Last usable snapshot", "上一个可用快照"], live: ["Live file state", "实时文件状态"], offline: ["State at offline build", "离线生成时的状态"],
+  usage: ["Click a node for details; double-click to enter; Esc goes back. Drag background to pan. Pinch or Ctrl/⌘ + scroll to zoom; + − 0 also control zoom.", "单击节点看详情，双击进入，Esc 返回。拖动空白处平移，双指捏合或 Ctrl/⌘ + 滚动缩放；+ − 0 键也可缩放。"],
+  located: [" · In ", " · 位于 "], neighbours: ["Explore related nodes", "看周围的相关节点"], architecture: ["Architecture diagrams", "架构图"], viewDiagram: ["View on canvas", "在画布中查看"], details: ["Details", "详细说明"], codeRefs: ["Code references", "代码位置"], children: ["Children", "包含的子节点"], enter: ["Enter this level", "进入这一层"], outgoing: ["Dependencies", "依赖"], incoming: ["Dependents", "被依赖"], participates: ["Flows involving this node", "参与的流程"],
+  errors: ["File has errors", "文件有错误"], warnings: ["File has notices", "文件有提示"], errorBanner: ["The file has errors; showing the last usable version.", "文件有错误，页面显示上一个可用版本。"], notice: ["Notice:", "提示："], line: ["Line {n}", "第 {n} 行"], disconnected: ["Cannot connect or read the file; showing the last usable snapshot.", "无法连接服务或读取文件，页面显示上一个可用快照。"],
+  done: ["Done", "完成"], doing: ["In progress", "进行中"], todo: ["To do", "待办"], tasks: ["Tasks", "任务"]
+};
+const LANG = {en: {}, zh: {}};
+for (const [key, words] of Object.entries(MESSAGES)) { LANG.en[key] = words[0]; LANG.zh[key] = words[1]; }
+let language = (typeof navigator !== "undefined" && /^zh\b/i.test(navigator.language)) ? "zh" : "en";
+function t(key, values = {}) { return (LANG[language][key] || key).replace(/\{(\w+)\}/g, (_, k) => String(values[k] ?? "")); }
+</script>
+<script id="viewer-pure">
+// Production view models. No DOM or transport inference: Go owns impact evidence and flow resolution.
+const viewerEscape = (s) => String(s).replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+function createViewer(D, state, t, esc) {
+  const byId = new Map(D.nodes.map((n) => [n.id, n]));
+  const par = (id) => (byId.get(id) || {}).parent || "";
+  function anc(id) { const a = []; for (let p = par(id); p; p = par(p)) a.push(p); return a; }
+  const inSub = (id, root) => id === root || anc(id).includes(root);
+  const wiredCount = (it) => (it.wired || []).length;
+  const nodePlan = (mark) => ({cls: !mark ? "" : mark === "+" ? "new" : mark === "-" ? "del" : "chg", text: !mark ? "" : t(mark === "+" ? "added" : mark === "-" ? "removed" : "changed")});
+  const transport = (s) => typeof s.async === "boolean" ? (s.async ? "~>" : "→") : "?";
+  function addEdge(agg, a, b, e) {
+    const k = a + "\u0000" + b;
+    const g = agg.get(k) || {a, b, async: true, unknown: false, count: 0, labels: [], marks: {"": 0, "+": 0, "-": 0}, transports: {sync: 0, async: 0, unknown: 0}};
+    g.async = g.async && e.async === true;
+    g.unknown = g.unknown || typeof e.async !== "boolean";
+    g.transports[typeof e.async !== "boolean" ? "unknown" : e.async ? "async" : "sync"]++;
+    if (e.markCounts) {
+      // Flow plan counts describe backend candidate instances, not the number of steps.
+      g.marks[""] += e.markCounts.unchanged;
+      g.marks["+"] += e.markCounts.added;
+      g.marks["-"] += e.markCounts.removed;
+    } else g.marks[e.mark || ""]++;
+    g.count++;
+    if (e.label) g.labels.push(e.label);
+    agg.set(k, g);
+  }
+  function edgePlan(e) {
+    const marks = e.marks || {"": e.count, "+": 0, "-": 0};
+    const parts = Object.entries(marks).filter(([, n]) => n);
+    const cls = parts.length > 1 ? "mixed" : marks["+"] ? "new" : marks["-"] ? "del" : "";
+    const label = marks["+"] || marks["-"] ? parts.map(([m, n]) => `${m || "="}${n}`).join(" · ") : "";
+    return {cls, label};
+  }
+  function edgeTransport(e) {
+    const parts = Object.entries(e.transports).filter(([, n]) => n);
+    const label = e.unknown || parts.length > 1 ? parts.map(([k, n]) => `${k === "unknown" ? "?" : k === "async" ? "~>" : "→"}${e.count > 1 ? "×" + n : ""}`).join(" / ") : "";
+    return {dash: e.unknown ? "2 5" : e.async ? "7 5" : "", label};
+  }
+  function impactView() {
+    const ids = new Set(), agg = new Map(), seen = new Set();
+    for (const it of D.impact.items) {
+      if (state.impact !== "*" && it.id !== state.impact) continue;
+      ids.add(it.id);
+      for (const reason of Object.values(it.reasons || {})) {
+        for (const h of reason.hops || []) if (h.role !== "container" && byId.has(h.id)) ids.add(h.id);
+        for (const e of reason.edges || []) {
+          if (!byId.has(e.from) || !byId.has(e.to)) continue;
+          ids.add(e.from); ids.add(e.to);
+          // Shared evidence may occur in several dependent reasons. Draw each actual edge once.
+          const key = JSON.stringify([e.from, e.to, e.async, e.label || "", e.mark || ""]);
+          if (seen.has(key)) continue;
+          seen.add(key); addEdge(agg, e.from, e.to, e);
+        }
+      }
+    }
+    return {ids: [...ids], ghost: new Set(), edges: [...agg.values()]};
+  }
+  function neighbours(x) {
+    const out = new Set();
+    for (const e of D.edges) {
+      const from = inSub(e.from, x), to = inSub(e.to, x);
+      if (from === to) continue;
+      const other = from ? e.to : e.from;
+      if (!inSub(x, other)) out.add(other);
+    }
+    return [...out];
+  }
+  function hoodView() {
+    const center = byId.get(state.hood), seen = [state.hood];
+    if (center && center.storeJoin) for (const st of center.storeJoin.stores) {
+      for (const id of st.chain || []) if (byId.has(id) && !seen.includes(id)) seen.push(id);
+    }
+    let frontier = seen.slice();
+    const maxHops = center && center.storeJoin ? Math.max(0, state.hops - 2) : state.hops;
+    for (let d = 1; d <= maxHops; d++) {
+      const found = [...new Set(frontier.flatMap(neighbours))].sort((a, b) => anc(b).length - anc(a).length || (a < b ? -1 : 1));
+      const next = [];
+      for (const y of found) {
+        const parentIdx = seen.findIndex((s) => s !== state.hood && inSub(y, s) && y !== s);
+        if (parentIdx >= 0) { seen.splice(parentIdx, 1, y); next.push(y); continue; }
+        if (seen.some((s) => inSub(y, s) || inSub(s, y))) continue;
+        seen.push(y); next.push(y);
+      }
+      frontier = next;
+    }
+    const stand = (id) => seen.find((s) => inSub(id, s)) || seen.find((s) => inSub(s, id));
+    const agg = new Map();
+    for (const e of D.edges) {
+      const a = stand(e.from), b = stand(e.to);
+      if (a && b && a !== b) addEdge(agg, a, b, e);
+    }
+    return {ids: seen, ghost: new Set(), edges: [...agg.values()]};
+  }
+  function flowView() {
+    const f = D.flows.find((x) => x.id === state.flow);
+    if (!f) return {ids: [], ghost: new Set(), edges: []};
+    const raw = [...new Set(f.steps.flatMap((s) => [s.from, s.to]).filter((id) => byId.has(id)))];
+    const ids = raw.filter((x) => !raw.some((y) => y !== x && inSub(y, x)));
+    const stand = (id) => ids.find((s) => inSub(id, s)) || ids.find((s) => inSub(s, id));
+    const agg = new Map();
+    for (const s of f.steps) {
+      const a = stand(s.from), b = stand(s.to);
+      if (a && b && a !== b) addEdge(agg, a, b, {...s, label: s.note});
+    }
+    return {ids, ghost: new Set(), edges: [...agg.values()]};
+  }
+  function pathTree(it) {
+    const root = {id: it.id, role: "node", kids: new Map()};
+    for (const reason of Object.values(it.reasons || {})) {
+      let branch = root;
+      for (const hop of [...reason.hops].reverse().slice(1)) {
+        const key = hop.role + ":" + hop.id;
+        if (!branch.kids.has(key)) branch.kids.set(key, {...hop, kids: new Map()});
+        branch = branch.kids.get(key);
+      }
+    }
+    if (!root.kids.size) return "";
+    const draw = (branch) => [...branch.kids.values()].map((h) => {
+      const n = byId.get(h.id), role = h.role === "container" ? t("viaContainer") : h.role === "store" ? t("viaStore") : "";
+      const hint = (it.wired || []).includes(h.id) ? t("mustChange") : t("inspect");
+      return `<div class="lv"><div class="row"><span class="lab">${role ? esc(role) + " · " : ""}</span><a tabindex="0" data-go="${esc(h.id)}">${esc(n ? n.title : h.id)}</a> <span class="lab">${esc(hint)}</span></div>${draw(h)}</div>`;
+    }).join("");
+    return `<div class="ptree"><div class="row root">${esc(byId.get(it.id).title)} <span class="lab">${esc(nodePlan(it.mark).text)}</span></div>${draw(root)}</div>`;
+  }
+  return {impactView, hoodView, flowView, pathTree, neighbours, wiredCount, nodePlan, edgePlan, edgeTransport, transport, addEdge};
+}
+</script>
 __BADGE_ASSETS__<script>
 "use strict";
-const KIND = {core: "通用", biz: "业务", ext: "外部"};
+const KIND = {get core() { return t("core"); }, get biz() { return t("biz"); }, get ext() { return t("ext"); }};
 let W = 244, H = 118;
 const PAD = 16;
 const isNarrow = () => innerWidth < 700;
 const $ = (id) => document.getElementById(id);
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const esc = viewerEscape;
 const ic = (name, size = 14) => `<svg class="ic" width="${size}" height="${size}"><use href="#i-${name}"/></svg>`;
 
-let D, byId, connectionLost = false, state = {scope: "", sel: "", flow: "", impact: "", hood: "", hops: 2, diagram: "", diagramIndex: 0}, open = new Set(), query = "";
+let D, byId, viewer, connectionLost = false, state = {scope: "", sel: "", flow: "", impact: "", hood: "", hops: 2, diagram: "", diagramIndex: 0}, open = new Set(), query = "";
 // The zoom stays between ZMIN and ZMAX, so one level never ends up too small to read or so large
 // that a single node fills the card.
 const ZMIN = 0.25, ZMAX = 1.5;
@@ -317,6 +509,7 @@ let pz, viewMode = "auto", lastLayoutKey = "", suppressClick = false, lastSize =
 function setData(data) {
   D = data;
   byId = new Map(D.nodes.map((n) => [n.id, n]));
+  viewer = createViewer(D, state, t, esc);
   if (state.scope && !byId.has(state.scope)) state.scope = "";
   if (state.sel && !byId.has(state.sel)) state.sel = "";
   if (state.flow && !D.flows.some((f) => f.id === state.flow)) state.flow = "";
@@ -331,7 +524,7 @@ function setData(data) {
 const special = () => state.impact || state.hood || state.flow; // a cross-level view is on: it ignores the current level
 const viewKey = () => state.impact ? "i:" + state.impact : state.hood ? "h:" + state.hood + ":" + state.hops : state.flow ? "f:" + state.flow : "";
 const isDiagramRef = (r) => /\.(mmd|mermaid)$/i.test(r);
-const wiredCount = (it) => it.mark === "+" ? it.dependents.filter((d) => it.paths[d] && it.paths[d].length === 2).length : 0;
+const wiredCount = (it) => viewer.wiredCount(it);
 const diagramAt = (id, i) => { const n = byId.get(id); return (n && n.diagrams && (n.diagrams[i] || n.diagrams[0])) || null; };
 // Leaving the diagram keeps the selected node and the scope, so the same architecture level comes back.
 function leaveDiagram() {
@@ -363,96 +556,11 @@ function lift(id) {
 
 // The impact view ignores levels: it draws the planned node(s) and every node the change reaches,
 // with the dependency lines along the chains, so a path that crosses areas is visible in one picture.
-function impactView() {
-  const ids = new Set(), agg = new Map();
-  for (const it of D.impact.items) {
-    if (state.impact !== "*" && it.id !== state.impact) continue;
-    ids.add(it.id);
-    for (const chain of Object.values(it.paths || {})) {
-      const pts = chain.filter((x, i) => i + 1 === chain.length || !inSub(chain[i + 1], x));
-      for (let i = 0; i + 1 < pts.length; i++) {
-        const a = pts[i], b = pts[i + 1];
-        ids.add(a); ids.add(b);
-        const fwd = D.edges.filter((e) => inSub(e.from, a) && (inSub(e.to, b) || inSub(b, e.to)));
-        const rev = fwd.length ? [] : D.edges.filter((e) => e.async && inSub(e.from, b) && inSub(e.to, a));
-        const real = fwd.length ? fwd : rev;
-        const ea = rev.length ? b : a, eb = rev.length ? a : b, k = ea + "\u0000" + eb;
-        if (agg.has(k)) continue;
-        agg.set(k, {a: ea, b: eb, async: real.length > 0 && real.every((e) => e.async), count: Math.max(real.length, 1), labels: real.filter((e) => e.label).map((e) => e.label)});
-      }
-    }
-  }
-  return {ids: [...ids], ghost: new Set(), edges: [...agg.values()]};
-}
-
-// The neighbourhood view: a node, then everything within `hops` dependency steps of it, in either
-// direction and on any level. When opened on a multi-store join node, it seeds the upstream write
-// chains of all joined stores so the full fan-out / fan-in diamond appears on one screen.
-function neighbours(x) {
-  const out = new Set();
-  for (const e of D.edges) {
-    const from = inSub(e.from, x), to = inSub(e.to, x);
-    if (from === to) continue;
-    const other = from ? e.to : e.from;
-    if (!inSub(x, other)) out.add(other); // an ancestor of x is not a neighbour
-  }
-  return [...out];
-}
-function hoodView() {
-  const center = byId.get(state.hood);
-  const seen = [state.hood];
-  if (center && center.storeJoin) {
-    for (const st of center.storeJoin.stores) {
-      for (const id of (st.chain || [])) if (byId.has(id) && !seen.includes(id)) seen.push(id);
-    }
-  }
-  let frontier = seen.slice();
-  const maxHops = center && center.storeJoin ? Math.max(0, state.hops - 2) : state.hops;
-  for (let d = 1; d <= maxHops; d++) {
-    // When a container and one of its children are both neighbours only one can be drawn; the more
-    // specific node wins, so the order of the edges in the file never changes the picture.
-    const found = [...new Set(frontier.flatMap(neighbours))].sort((a, b) => anc(b).length - anc(a).length || (a < b ? -1 : 1));
-    const next = [];
-    for (const y of found) {
-      const parentIdx = seen.findIndex((s) => s !== state.hood && inSub(y, s) && y !== s);
-      if (parentIdx >= 0) { seen.splice(parentIdx, 1, y); next.push(y); continue; }
-      if (seen.some((s) => inSub(y, s) || inSub(s, y))) continue;
-      seen.push(y); next.push(y);
-    }
-    frontier = next;
-  }
-  const stand = (id) => seen.find((s) => inSub(id, s)) || seen.find((s) => inSub(s, id)); // the visible node that stands for this one
-  const agg = new Map();
-  for (const e of D.edges) {
-    const a = stand(e.from), b = stand(e.to);
-    if (!a || !b || a === b) continue;
-    const k = a + "\u0000" + b, g = agg.get(k) || {a, b, async: true, count: 0, labels: []};
-    g.async = g.async && e.async; g.count++; if (e.label) g.labels.push(e.label);
-    agg.set(k, g);
-  }
-  return {ids: seen, ghost: new Set(), edges: [...agg.values()]};
-}
-
-// The flow view unfolds every step node of the selected flow across containers on one canvas.
-function flowView() {
-  const f = D.flows.find((x) => x.id === state.flow);
-  if (!f) return {ids: [], ghost: new Set(), edges: []};
-  const raw = [...new Set(f.steps.flatMap((s) => [s.from, s.to]).filter((id) => byId.has(id)))];
-  const ids = raw.filter((x) => !raw.some((y) => y !== x && inSub(y, x)));
-  const stand = (id) => ids.find((s) => inSub(id, s)) || ids.find((s) => inSub(s, id));
-  const agg = new Map();
-  for (const s of f.steps) {
-    const a = stand(s.from), b = stand(s.to);
-    if (!a || !b || a === b) continue;
-    const k = a + "\u0000" + b;
-    if (agg.has(k)) { if (s.note) agg.get(k).labels.push(s.note); agg.get(k).count++; continue; }
-    const real = D.edges.filter((e) => (inSub(e.from, a) || inSub(a, e.from)) && (inSub(e.to, b) || inSub(b, e.to)));
-    const async = real.length > 0 && real.every((e) => e.async);
-    const labels = s.note ? [s.note] : real.filter((e) => e.label).map((e) => e.label);
-    agg.set(k, {a, b, async, count: Math.max(real.length, 1), labels});
-  }
-  return {ids, ghost: new Set(), edges: [...agg.values()]};
-}
+const impactView = () => viewer.impactView();
+const hoodView = () => viewer.hoodView();
+const flowView = () => viewer.flowView();
+const neighbours = (id) => viewer.neighbours(id);
+const pathTree = (it) => viewer.pathTree(it);
 
 function buildView() {
   if (state.impact) return impactView();
@@ -464,11 +572,7 @@ function buildView() {
   for (const e of D.edges) {
     const a = lift(e.from), b = lift(e.to);
     if (!a || !b || a === b) continue;
-    const k = a + "\u0000" + b;
-    const g = agg.get(k) || {a, b, async: true, count: 0, labels: []};
-    g.async = g.async && e.async; // dashed only when every dependency between the pair is async
-    g.count++; if (e.label) g.labels.push(e.label);
-    agg.set(k, g);
+    viewer.addEdge(agg, a, b, e);
   }
   // Nodes from other levels are drawn only when asked for. Selecting a node never adds or moves
   // cards, so clicking around does not rearrange the map.
@@ -587,7 +691,7 @@ function renderMap() {
   if (state.diagram) { renderDiagram(); return; }
   $("app").classList.remove("diagram-expanded");
   $("toggleSidebars").setAttribute("aria-expanded", "true");
-  $("toggleSidebars").textContent = "隐藏侧栏";
+  $("toggleSidebars").textContent = t("hideSidebars");
   $("diagramBar").hidden = true;
   $("diagramPane").hidden = true;
   $("canvas").classList.remove("diagram");
@@ -644,13 +748,15 @@ function renderMap() {
     const hot = steps || special() || (sel && (e.a === sel || e.b === sel));
     const faded = (state.flow && !steps) || (!state.flow && sel && !hot);
     const w = (1.5 + Math.log2(e.count) * 0.8) * (hot ? 1.4 : 1);
-    paths += `<path class="edge${hot ? " hot" : ""}" d="${r.d}" stroke-width="${w}" ${e.async ? 'stroke-dasharray="7 5"' : ""} opacity="${faded ? 0.22 : 1}" marker-end="url(#${hot ? "arh" : "ar"})"/>`;
+    const plan = viewer.edgePlan(e), transport = viewer.edgeTransport(e);
+    paths += `<path class="edge${hot ? " hot" : ""}${plan.cls ? " plan-" + plan.cls : ""}${e.unknown ? " unknown" : ""}" d="${r.d}" stroke-width="${w}" ${transport.dash ? `stroke-dasharray="${transport.dash}"` : ""} opacity="${faded ? 0.22 : 1}" marker-end="url(#${hot ? "arh" : "ar"})"/>`;
     let text = "";
     if (steps) text = (e.labels[0] ? steps.join(",") + ": " + e.labels[0] : steps.join(","));
-    else if (hot) text = e.count > 1 ? e.count + " 条依赖" : (e.labels[0] || "");
+    else if (hot) text = e.count > 1 ? t("dependencies", {n: e.count}) : (e.labels[0] || "");
     else if (e.count > 1 && !sel && !state.flow) text = String(e.count);
+    text = [plan.label, transport.label, text].filter(Boolean).join(" · ");
     if (text) {
-      const shown = fitLabel(text), cls = steps ? " step" : "", pw = textW(shown) + 14;
+      const shown = fitLabel(text, plan.label ? 220 : 140), cls = steps ? " step" : "", pw = textW(shown) + 14;
       let at = r.mid, fewest = Infinity;
       // Along the line first; when the line is shorter than the labels, step just above or below it.
       for (const [t, dy] of [
@@ -677,17 +783,17 @@ function renderMap() {
     const n = byId.get(id), p = pos.get(id);
     const cls = ["node", n.kind];
     if (anim) cls.push("enter");
-    if (n.mark) cls.push(n.mark === "+" ? "m-new" : "m-chg");
+    if (n.mark) cls.push("m-" + viewer.nodePlan(n.mark).cls);
     if (v.ghost.has(id)) cls.push("ghost");
     if (id === sel) cls.push("sel");
     if (state.hood === id) cls.push("centre");
     if ((state.flow && !hotNodes.has(id)) || (!state.flow && !special() && sel && id !== sel && !v.edges.some((e) => (e.a === sel && e.b === id) || (e.b === sel && e.a === id)))) cls.push("dim");
-    const centre = state.hood === id ? '<span class="tag centre">中心</span>' : "";
-    const tag = centre + (n.mark ? `<span class="tag ${n.mark === "+" ? "new" : "chg"}">${n.mark === "+" ? "新增" : "修改"}</span>` : (affected.has(id) ? `<span class="tag hit" title="${esc(causeText(id))}">${wired.has(id) ? "要一起改" : "需检查"}</span>` : ""));
-    const dep = n.kind === "core" && n.fanin ? `<span class="dep">被 ${n.fanin} 个依赖</span>` : "";
+    const centre = state.hood === id ? `<span class="tag centre">${t("centre")}</span>` : "";
+    const tag = centre + (n.mark ? planTag(n.mark) : (affected.has(id) ? `<span class="tag hit" title="${esc(causeText(id))}">${t(wired.has(id) ? "mustChange" : "inspect")}</span>` : ""));
+    const dep = n.kind === "core" && n.fanin ? `<span class="dep">${t("depended", {n: n.fanin})}</span>` : "";
     const codeTag = hasCodeId(id) ? "" : `<span>· ${esc(shortId(id))}</span>`;
-    const outer = v.ghost.has(id) ? "<span>· 层外</span>" : special() && !boxes.length && par(id) ? `<span>· ${esc(byId.get(par(id)).title)}</span>` : "";
-    const kids = n.children.length ? `<span class="kids" title="包含 ${n.children.length} 个子节点,点这里或双击进入" data-kids>${ic("in")} ${n.children.length}</span>` : "";
+    const outer = v.ghost.has(id) ? `<span>· ${t("outside")}</span>` : special() && !boxes.length && par(id) ? `<span>· ${esc(byId.get(par(id)).title)}</span>` : "";
+    const kids = n.children.length ? `<span class="kids" title="${t("childrenTip", {n: n.children.length})}" data-kids>${ic("in")} ${n.children.length}</span>` : "";
     html += `<div class="${cls.join(" ")}" tabindex="0" role="button" data-id="${esc(id)}" style="left:${p.x}px;top:${p.y}px;width:${W}px;height:${H}px${anim ? `;--i:${Math.min(rank.get(id), 10)};--from:${anim.from}` : ""}" title="${esc(n.title)} (${esc(n.id)})"><div class="head"><span class="title" title="${esc(n.title)}">${esc(n.title)}</span>${tag}</div><div class="desc" title="${esc(n.desc)}">${esc(n.desc)}</div><div class="foot"><span class="kind">${KIND[n.kind]}</span>${codeTag}${outer}${dep}__TASK_BADGE____DIAG_BADGE__${kids}</div></div>`;
   }
   const edgesEl = $("edges"), pillsEl = $("pills"), areasEl = $("areas");
@@ -701,7 +807,8 @@ function renderMap() {
     edgesEl.classList.add("enter");
     pillsEl.classList.add("enter");
   }
-  $("nodes").innerHTML = html || '<div class="empty">这一层还没有节点</div>';
+  $("nodes").innerHTML = html || `<div class="empty">${t("emptyLevel")}</div>`;
+  localizeOverlays();
 }
 
 function renderPageHead() {
@@ -709,8 +816,8 @@ function renderPageHead() {
   document.querySelectorAll("[data-hops]").forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.hops) === state.hops)));
   if (state.diagram) {
     const n = byId.get(state.diagram), d = diagramAt(state.diagram, state.diagramIndex);
-    const chain = [{id: "", t: D.title || "系统"}, ...anc(n.id).reverse().concat([n.id]).map((i) => ({id: i, t: byId.get(i).title}))];
-    $("crumbs").innerHTML = chain.map((c) => `<a tabindex="0" data-scope="${esc(c.id)}">${esc(c.t)}</a><span class="sep">${ic("chev")}</span>`).join("") + "<b>Mermaid 图</b>";
+    const chain = [{id: "", t: D.title || t("system")}, ...anc(n.id).reverse().concat([n.id]).map((i) => ({id: i, t: byId.get(i).title}))];
+    $("crumbs").innerHTML = chain.map((c) => `<a tabindex="0" data-scope="${esc(c.id)}">${esc(c.t)}</a><span class="sep">${ic("chev")}</span>`).join("") + `<b>${t("diagram")}</b>`;
     $("scopeTitle").textContent = n.title;
     $("scopeTitle").title = n.title;
     $("lead").textContent = d ? d.path : "";
@@ -721,55 +828,55 @@ function renderPageHead() {
   }
   if (state.hood) {
     const center = byId.get(state.hood);
-    $("crumbs").innerHTML = `<a tabindex="0" data-scope="">${esc(D.title || "系统")}</a><span class="sep">${ic("chev")}</span><b>${center && center.storeJoin ? "多源汇合链路视图" : "邻域视图"}</b>`;
-    const hTitle = center && center.storeJoin ? `「${center.title}」的多源数据写入与汇合链路` : `「${center.title}」周围 ${state.hops} 步`;
+    $("crumbs").innerHTML = `<a tabindex="0" data-scope="">${esc(D.title || t("system"))}</a><span class="sep">${ic("chev")}</span><b>${t(center && center.storeJoin ? "joinView" : "hoodView")}</b>`;
+    const hTitle = t(center && center.storeJoin ? "joinTitle" : "hoodTitle", {title: center.title, n: state.hops});
     $("scopeTitle").textContent = hTitle;
     $("scopeTitle").title = hTitle;
-    $("lead").textContent = "跨层级展开;实线(->)为同步调用/读取,虚线(~>)为异步写入,外框为所属子系统容器";
+    $("lead").textContent = t("transportHelp");
     $("lead").title = $("lead").textContent;
     $("lead").hidden = isNarrow(); // no room for it beside the title on a phone
-    $("stats").textContent = `${buildView().ids.length} 个节点`;
+    $("stats").textContent = t("nodes", {n: buildView().ids.length});
     return;
   }
   if (state.flow) {
     const f = D.flows.find((x) => x.id === state.flow);
-    $("crumbs").innerHTML = `<a tabindex="0" data-scope="">${esc(D.title || "系统")}</a><span class="sep">${ic("chev")}</span><b>流程视图</b>`;
+    $("crumbs").innerHTML = `<a tabindex="0" data-scope="">${esc(D.title || t("system"))}</a><span class="sep">${ic("chev")}</span><b>${t("flowView")}</b>`;
     $("scopeTitle").textContent = f.title;
     $("scopeTitle").title = f.title;
-    $("lead").textContent = f.desc || "跨层级展开流程涉及的全部节点;虚线(~>)为异步写入,实线(->)为同步调用/读取";
+    $("lead").textContent = f.desc || t("transportHelp");
     $("lead").title = $("lead").textContent;
     $("lead").hidden = isNarrow();
-    $("stats").textContent = `${f.steps.length} 个步骤 · ${buildView().ids.length} 个节点`;
+    $("stats").textContent = t("stepsNodes", {steps: f.steps.length, nodes: buildView().ids.length});
     return;
   }
   if (state.impact) {
     const one = state.impact !== "*" ? byId.get(state.impact) : null;
-    $("crumbs").innerHTML = `<a tabindex="0" data-scope="">${esc(D.title || "系统")}</a><span class="sep">${ic("chev")}</span><b>影响视图</b>`;
-    const imTitle = one ? `「${one.title}」的影响范围` : "全部计划改动的影响范围";
+    $("crumbs").innerHTML = `<a tabindex="0" data-scope="">${esc(D.title || t("system"))}</a><span class="sep">${ic("chev")}</span><b>${t("impactView")}</b>`;
+    const imTitle = one ? t("impactTitle", {title: one.title}) : t("allImpact");
     $("scopeTitle").textContent = imTitle;
     $("scopeTitle").title = imTitle;
-    $("lead").textContent = "线从依赖方指向被依赖方,框是所在区域";
+    $("lead").textContent = t("impactHelp");
     $("lead").title = $("lead").textContent;
     $("lead").hidden = isNarrow();
     const s = D.impact.summary;
     const oneIt = one ? D.impact.items.find((i) => i.id === one.id) : null;
     const wCount = oneIt ? wiredCount(oneIt) : s.wired.length;
     const iCount = oneIt ? oneIt.dependents.length - wCount : s.inspect.length;
-    const st = [wCount ? `${wCount} 个要一起改` : "", iCount ? `${iCount} 个关联节点需检查` : ""].filter(Boolean);
-    $("stats").textContent = st.join(" · ") || "不改动任何已有节点";
+    const st = [wCount ? t("mustCount", {n: wCount}) : "", iCount ? t("inspectCount", {n: iCount}) : ""].filter(Boolean);
+    $("stats").textContent = st.join(" · ") || t("noExisting");
     return;
   }
   const scope = state.scope ? byId.get(state.scope) : null;
-  const chain = [{id: "", t: D.title || "系统"}, ...anc(state.scope).reverse().concat(state.scope ? [state.scope] : []).map((i) => ({id: i, t: byId.get(i).title}))];
+  const chain = [{id: "", t: D.title || t("system")}, ...anc(state.scope).reverse().concat(state.scope ? [state.scope] : []).map((i) => ({id: i, t: byId.get(i).title}))];
   $("crumbs").innerHTML = chain.map((c, i) => (i === chain.length - 1 ? `<b>${esc(c.t)}</b>` : `<a tabindex="0" data-scope="${esc(c.id)}">${esc(c.t)}</a><span class="sep">${ic("chev")}</span>`)).join("");
-  const sTitle = scope ? scope.title : (D.title || "系统地图");
+  const sTitle = scope ? scope.title : (D.title || t("systemMap"));
   $("scopeTitle").textContent = sTitle;
   $("scopeTitle").title = sTitle;
   $("lead").textContent = scope ? scope.desc : D.desc;
   $("lead").title = $("lead").textContent;
   $("lead").hidden = !$("lead").textContent;
   const subtree = scope ? D.nodes.filter((n) => inSub(n.id, scope.id)).length - 1 : D.nodes.length;
-  $("stats").textContent = scope ? `包含 ${subtree} 个节点` : `${D.nodes.length} 个节点 · ${D.edges.length} 条依赖 · ${D.flows.length} 个业务流程`;
+  $("stats").textContent = scope ? t("nodes", {n: subtree}) : t("mapStats", {nodes: D.nodes.length, edges: D.edges.length, flows: D.flows.length});
 }
 
 // Pan and zoom come from @panzoom/panzoom (vendored, MIT): drag the background, pinch, or hold
@@ -830,7 +937,7 @@ function renderSide() {
   roots().forEach(visit);
   const count = q ? D.nodes.filter(match).length : 0;
   $("searchStatus").hidden = !q;
-  $("searchStatus").textContent = q ? `找到 ${count} 个节点` : "";
+  $("searchStatus").textContent = q ? t("found", {n: count}) : "";
   $("searchClear").hidden = !query;
   $("impactList").hidden = !!q;
   $("flows").hidden = !!q;
@@ -839,105 +946,67 @@ function renderSide() {
     const n = byId.get(id);
     const isOpen = q ? true : open.has(id);
     const caret = n.children.length ? `<span class="caret ${isOpen ? "open" : ""}" data-caret="${esc(id)}">${ic("chev")}</span>` : '<span class="caret"></span>';
-    const mk = n.mark ? `<span class="tag ${n.mark === "+" ? "new" : "chg"}">${n.mark === "+" ? "新" : "改"}</span>` : "";
-    const hit = !n.mark && causes(id).length ? `<span class="tag hit" title="${esc(causeText(id))}">${wired.has(id) ? "要一起改" : "需检查"}</span>` : "";
-    const fan = n.kind === "core" && n.fanin ? `<span class="n" title="${n.fanin} 个节点依赖它">${n.fanin}</span>` : "";
+    const mk = n.mark ? planTag(n.mark) : "";
+    const hit = !n.mark && causes(id).length ? `<span class="tag hit" title="${esc(causeText(id))}">${t(wired.has(id) ? "mustChange" : "inspect")}</span>` : "";
+    const fan = n.kind === "core" && n.fanin ? `<span class="n" title="${t("depended", {n: n.fanin})}">${n.fanin}</span>` : "";
     let html = `<div class="orow ${state.sel === id ? "sel" : ""}" tabindex="0" data-id="${esc(id)}" title="${esc(n.title)}">${caret}<span class="dot ${n.kind}"></span><span class="t" title="${esc(n.title)}">${esc(n.title)}</span>${mk}__TASK_BADGE____DIAG_BADGE__${hit}${fan}</div>`;
     if (isOpen && n.children.length) html += `<div class="kids-rule">${n.children.map(walk).join("")}</div>`;
     return html;
   };
-  $("outline").innerHTML = roots().map(walk).join("") || '<div class="empty">没有匹配的节点</div>';
+  $("outline").innerHTML = roots().map(walk).join("") || `<div class="empty">${t("noMatches")}</div>`;
   const items = D.impact.items.filter((it) => it.dependents.length), s = D.impact.summary;
-  const grp = [s.wired.length ? `要一起改 ${s.wired.length} 个` : "", s.inspect.length ? `需检查 ${s.inspect.length} 个` : ""].filter(Boolean).join(" · ");
+  const grp = [s.wired.length ? t("mustCount", {n: s.wired.length}) : "", s.inspect.length ? t("inspectCount", {n: s.inspect.length}) : ""].filter(Boolean).join(" · ");
   const row = (id, extra, cls) => `<div class="orow irow ${cls} ${state.sel === id ? "sel" : ""}" tabindex="0" data-id="${esc(id)}" title="${esc(byId.get(id).title)}"><span class="dot ${byId.get(id).kind}"></span><span class="t" title="${esc(byId.get(id).title)}">${esc(byId.get(id).title)}</span>${extra}</div>`;
-  $("impactList").innerHTML = items.length ? `<div class="group">${grp} <a tabindex="0" data-impact="*">在画布上看</a></div>` + items.map((it) => row(it.id, `<span class="tag ${it.mark === "+" ? "new" : "chg"}">${it.mark === "+" ? "新" : "改"}</span>`, "") + it.dependents.map((d) => { const via = it.paths[d]; const step = via.length > 2 ? ((inSub(via[2], via[1]) ? "上级 " : "经 ") + byId.get(via[1]).title) : (it.mark === "+" && wired.has(d) ? "要一起改" : "直接"); return row(d, `<span class="hint" title="${esc(causeText(d))}">${esc(step)}</span>`, "sub"); }).join("")).join("") : "";
-  $("flows").innerHTML = D.flows.length ? `<div class="group">业务流程</div>` + D.flows.map((f) => `<div class="frow ${state.flow === f.id ? "sel" : ""}" tabindex="0" data-flow="${esc(f.id)}" title="${esc(f.title)}"><span class="t" title="${esc(f.title)}">${esc(f.title)}</span><span class="n">${f.steps.length} 步</span></div>`).join("") : "";
+  $("impactList").innerHTML = items.length ? `<div class="group">${grp} <a tabindex="0" data-impact="*">${t("viewCanvas")}</a></div>` + items.map((it) => row(it.id, planTag(it.mark), "") + it.dependents.map((d) => {
+    const mid = ((it.reasons || {})[d] || {hops: []}).hops.slice(1, -1)[0];
+    const step = (it.wired || []).includes(d) ? t("mustChange") : mid ? t("via", {title: hopText(mid)}) : t("direct");
+    return row(d, `<span class="hint" title="${esc(causeText(d))}">${esc(step)}</span>`, "sub");
+  }).join("")).join("") : "";
+  $("flows").innerHTML = D.flows.length ? `<div class="group">${t("flows")}</div>` + D.flows.map((f) => `<div class="frow ${state.flow === f.id ? "sel" : ""}" tabindex="0" data-flow="${esc(f.id)}" title="${esc(f.title)}"><span class="t" title="${esc(f.title)}">${esc(f.title)}</span><span class="n">${t("hops", {n: f.steps.length})}</span></div>`).join("") : "";
+  localizeOverlays();
 }
 
 // Who a node is affected by: each planned node that reaches it, with the chain of nodes between.
 function causes(id) {
-  return D.impact.items.filter((it) => it.paths && it.paths[id]).map((it) => ({it, path: it.paths[id]}));
+  return D.impact.items.filter((it) => it.reasons && it.reasons[id]).map((it) => ({it, reason: it.reasons[id]}));
 }
-const markWord = (it) => it.mark === "+" ? "新增" : "修改";
+const planTag = (mark) => { const p = viewer.nodePlan(mark); return `<span class="tag ${p.cls}">${esc(p.text)}</span>`; };
 const titleLink = (id) => `<a tabindex="0" data-go="${esc(id)}" title="${esc(id)}">「${nameWithId(id)}」</a>`;
-const edgeNote = (from, to) => {
-  const labs = D.edges.filter((e) => inSub(e.from, from) && inSub(e.to, to) && e.label).map((e) => e.label);
-  return labs.length ? `（连线说明：${esc(labs.join(" · "))}）` : "";
-};
+const hopText = (h) => `${(byId.get(h.id) || {title: h.id}).title}${h.role === "container" ? " (" + t("viaContainer") + ")" : h.role === "store" ? " (" + t("viaStore") + ")" : ""}`;
 function causeText(id) {
-  const me = byId.get(id).title;
-  return causes(id).map(({it, path}) => {
-    const t = byId.get(it.id).title, mids = path.slice(1, -1);
-    if (path.length === 2) return it.mark === "+" ? `因为「${me}」直接调用了本次新增的「${t}」，也要一起改` : `因为「${me}」直接依赖了本次修改的「${t}」，需确认是否受影响`;
-    if (mids.length === 1 && inSub(path[2], path[1])) return `因为「${me}」连到了整个「${byId.get(path[1]).title}」区域，而该区域内的「${t}」本次有修改，需确认是否受影响`;
-    return `因为本次${markWord(it)}了「${t}」，经过「${mids.map((x) => byId.get(x).title).join(" → ")}」关联到「${me}」，需确认是否受影响`;
-  }).join("；");
+  return causes(id).map(({it, reason}) => t("cause", {
+    node: byId.get(id).title, change: byId.get(it.id).title, mark: viewer.nodePlan(it.mark).text,
+    path: reason.hops.map(hopText).join(" › "), action: t((it.wired || []).includes(id) ? "mustChange" : "inspect")
+  })).join("; ");
 }
 function whyBox(id) {
   const cs = causes(id);
   if (!cs.length) return "";
-  const wired = new Set(D.impact.summary.wired), me = nameWithId(id);
-  const lis = cs.map(({it, path}) => {
-    const mids = path.slice(1, -1);
-    if (path.length === 2 && it.mark === "+") {
-      return `<li><div><b>原因</b>：图上画了「${me}」直接调用本次新增的${titleLink(it.id)}${edgeNote(id, it.id)}，但「${me}」本身还没标为修改（<code>~</code>）。</div><div class="chain"><b>需要确认</b>：调用新节点通常需要改动「${me}」的代码（或在地图里把「${me}」标上 <code>~</code>）。</div></li>`;
-    }
-    if (path.length === 2) {
-      return `<li><div><b>原因</b>：「${me}」直接依赖了本次修改的${titleLink(it.id)}${edgeNote(id, it.id)}。</div><div class="chain"><b>需要确认</b>：确认${titleLink(it.id)}的改动是否影响「${me}」；如果对外接口和行为未变，则无需改动「${me}」。</div></li>`;
-    }
-    if (mids.length === 1 && inSub(path[2], path[1])) {
-      return `<li><div><b>原因</b>：${titleLink(path[1])}区域内的子节点${titleLink(it.id)}本次有修改。</div><div class="chain"><b>图上连线</b>：「${me}」连到了整个${titleLink(path[1])}区域${edgeNote(id, path[1])}，没有细化到该区域内部具体用到了哪个子节点。<br><b>需要确认</b>：确认这次修改${titleLink(it.id)}后是否需要同步改动「${me}」；如果不需要，则无需改动「${me}」。</div></li>`;
-    }
-    const stepLinks = path.map((x, i) => (i === 0 ? `<b>「${nameWithId(x)}」</b>` : titleLink(x)) + (i > 0 && inSub(x, path[i - 1]) ? "）" : "") + (i + 1 < path.length ? (inSub(path[i + 1], x) ? "（包含子项" : " → ") : "")).join("");
-    return `<li><div><b>原因</b>：本次${markWord(it)}了${titleLink(it.id)}，而「${me}」沿着 ${stepLinks} 间接关联到它。</div><div class="chain"><b>需要确认</b>：确认上游改动是否会沿着这条调用链传到「${me}」；如果已被中间节点隔离，则无需改动「${me}」。</div></li>`;
+  const wired = new Set(D.impact.summary.wired);
+  const lis = cs.map(({it, reason}) => {
+    const chain = reason.hops.map((h) => `${titleLink(h.id)}${h.role !== "node" ? " (" + esc(t(h.role === "store" ? "viaStore" : "viaContainer")) + ")" : ""}`).join(" › ");
+    const evidence = (reason.edges || []).map((e) => `${titleLink(e.from)} ${esc(viewer.transport(e))} ${titleLink(e.to)}${e.mark ? " [" + esc(e.mark) + "]" : ""}${e.label ? ": " + esc(e.label) : ""}`).join("<br>");
+    return `<li><div><b>${t("reason")}</b>: ${planTag(it.mark)} ${chain}</div><div class="chain">${t(reason.graph === "before" ? "before" : "after")}<br>${evidence}<br><b>${t("confirm")}</b>: ${t((it.wired || []).includes(id) ? "wiredHelp" : "inspectHelp")}</div></li>`;
   }).join("");
-  return `<h3>${wired.has(id) ? "为什么标为「也要一起改」" : "为什么标为「需检查」"}</h3><ul class="why">${lis}</ul>`;
+  return `<h3>${t(wired.has(id) ? "whyMust" : "whyInspect")}</h3><ul class="why">${lis}</ul>`;
 }
 const link = (id) => {
   const n = byId.get(id);
-  const away = par(id) === state.scope ? "" : ` <span class="lab" title="点击会切换到这个节点所在的层">↗ ${par(id) ? esc(byId.get(par(id)).title) : "顶层"}</span>`;
+  const away = par(id) === state.scope ? "" : ` <span class="lab" title="${t("jumpTip")}">↗ ${par(id) ? esc(byId.get(par(id)).title) : t("top")}</span>`;
   return `<a tabindex="0" data-go="${esc(id)}">${esc(n.title)}</a>${flat(n.title) === flat(id) ? "" : ` <span class="id">${esc(id)}</span>`}${away}`;
 };
 
-const LEVEL = {extension: "只是扩展", contained: "影响局部", wide: "影响通用边界"};
 function verdictText(im) {
   const s = im.summary, parts = [];
-  if (s.changedCore.length) parts.push(`修改通用节点：${names(s.changedCore)}`);
-  if (s.newCore.length) parts.push(`新增通用节点：${names(s.newCore)}（新的共用边界）`);
-  if (s.changedBiz.length) parts.push(`修改业务节点：${names(s.changedBiz)}`);
-  if (s.changedExt.length) parts.push(`修改外部系统：${names(s.changedExt)}`);
-  const noEdit = !parts.length && !s.wired.length && !s.inspect.length;
-  if (s.newOther.length) parts.push(`新增节点：${names(s.newOther)}${noEdit && !s.reused.length ? "（不改动任何已有节点）" : ""}`);
-  if (s.reused.length) parts.push(`复用通用节点：${names(s.reused)}（只复用，不改动）${noEdit ? "，不改动任何已有节点" : ""}`);
-  if (s.wired.length) parts.push(`也要一起改：${names(s.wired)}（直接调用了新增节点）`);
-  if (s.inspect.length) parts.push(`需检查关联节点：${names(s.inspect)}（看是否受本次修改影响）`);
-  return parts.join("；");
+  for (const [field, key] of [["changedCore", "changedCore"], ["newCore", "newCore"], ["changedBiz", "changedBiz"], ["changedExt", "changedExt"], ["newOther", "newOther"], ["removed", "removedNodes"], ["reused", "reused"], ["wired", "wiredNames"], ["inspect", "inspectNames"]]) {
+    if ((s[field] || []).length) parts.push(t(key, {names: names(s[field])}));
+  }
+  return parts.join("; ");
 }
 
 function noteText(n) {
-  if (n.code === "cross-area-biz") { const a = n.area ? byId.get(n.area).title : "顶层"; return `注意:依赖了其他区域「${esc(a)}」里的业务节点 ${link(n.node)}`; }
-  return "注意:没有声明任何依赖,看不出它复用了哪些通用节点";
-}
-
-// The nodes a planned node reaches, drawn as a tree: each node sits under the node it depends on.
-function pathTree(it) {
-  const kids = new Map();
-  for (const chain of Object.values(it.paths || {})) {
-    for (let i = 0; i + 1 < chain.length; i++) {
-      const up = chain[i + 1];
-      if (!kids.has(up)) kids.set(up, new Set());
-      kids.get(up).add(chain[i]);
-    }
-  }
-  if (!kids.size) return "";
-  const draw = (id, depth) => [...(kids.get(id) || [])].sort().map((c) => {
-    const n = byId.get(c), isBox = inSub(id, c);
-    const isStore = !isBox && D.edges.some((e) => e.async && inSub(e.from, id) && inSub(e.to, c));
-    const tag = isBox ? '<span class="lab">通过上级区域 · </span>' : isStore ? '<span class="lab">经共享存储 · </span>' : n.mark ? `<span class="tag ${n.mark === "+" ? "new" : "chg"}">${n.mark === "+" ? "新" : "改"}</span> ` : "";
-    const hint = (isBox || isStore) ? ' <span class="lab">关联到：</span>' : n.mark ? "" : depth === 0 ? ` <span class="lab">${it.mark === "+" ? "直接调用 · 要一起改" : "直接依赖 · 需检查"}</span>` : ' <span class="lab">需检查</span>';
-    return `<div class="lv"><div class="row">${tag}<a tabindex="0" data-go="${esc(c)}">${esc(n.title)}</a>${hint}</div>${draw(c, depth + 1)}</div>`;
-  }).join("");
-  return `<div class="ptree"><div class="row root">${esc(byId.get(it.id).title)} <span class="lab">${it.mark === "+" ? "新增" : "修改"}</span></div>${draw(it.id, 0)}</div>`;
+  if (n.code === "cross-area-biz") return t("crossArea", {area: n.area ? esc(byId.get(n.area).title) : t("top"), node: link(n.node)});
+  return t("noDeps");
 }
 
 function impactBox(only) {
@@ -947,39 +1016,35 @@ function impactBox(only) {
     const parts = [];
     const unchangedCore = it.reusesCore.filter((c) => !byId.get(c).mark);
     const plannedCore = it.reusesCore.filter((c) => byId.get(c).mark);
-    if (unchangedCore.length) parts.push(`复用通用节点（不改动）:${unchangedCore.map(link).join("、")}`);
-    if (plannedCore.length) parts.push(`依赖本次改动的通用节点:${plannedCore.map(link).join("、")}`);
-    if (it.dependsBiz.length) parts.push(`依赖业务节点:${it.dependsBiz.map(link).join("、")}`);
-    if (it.dependsExt.length) parts.push(`依赖外部系统:${it.dependsExt.map(link).join("、")}`);
+    if (unchangedCore.length) parts.push(t("reuseCore") + unchangedCore.map(link).join(", "));
+    if (plannedCore.length) parts.push(t("plannedCore") + plannedCore.map(link).join(", "));
+    if (it.dependsBiz.length) parts.push(t("dependsBiz") + it.dependsBiz.map(link).join(", "));
+    if (it.dependsExt.length) parts.push(t("dependsExt") + it.dependsExt.map(link).join(", "));
     if (it.dependents.length) {
       const wCount = wiredCount(it), iCount = it.dependents.length - wCount;
-      const desc = [wCount ? `直接调用新节点、要一起改的已有节点 ${wCount} 个` : "", iCount ? `需检查的关联节点 ${iCount} 个` : ""].filter(Boolean).join("，");
-      parts.push(`${desc},依赖路径:${pathTree(it)}<button class="btn" data-impact="${esc(it.id)}">在画布上看影响路径</button>`);
+      const desc = [wCount ? t("mustCount", {n: wCount}) : "", iCount ? t("inspectCount", {n: iCount}) : ""].filter(Boolean).join(" · ");
+      parts.push(`${desc}${pathTree(it)}<button class="btn" data-impact="${esc(it.id)}">${t("impactPaths")}</button>`);
     }
-    if (it.flows.length) parts.push(`涉及流程:${it.flows.map((f) => esc((D.flows.find((x) => x.id === f) || {title: f}).title)).join("、")}`);
+    if (it.flows.length) parts.push(t("touchedFlows") + it.flows.map((f) => esc((D.flows.find((x) => x.id === f) || {title: f}).title)).join(", "));
     parts.push(...it.notes.map(noteText));
-    return `<li><span class="tag ${it.mark === "+" ? "new" : "chg"}">${it.mark === "+" ? "新增" : "修改"}</span> ${link(it.id)}<div class="lab">${parts.join("<br>")}</div></li>`;
+    return `<li>${planTag(it.mark)} ${link(it.id)}<div class="lab">${parts.join("<br>")}</div></li>`;
   }).join("");
-  return `<h3>计划改动的影响</h3><div class="verdict ${im.level}"><b>${LEVEL[im.level] || ""}</b>${verdictText(im)}</div><ul>${rows}</ul>`;
+  return `<h3>${t("planImpact")}</h3><div class="verdict ${im.level}"><b>${t(im.level)}</b>${verdictText(im)}</div><ul>${rows}</ul>`;
 }
 
 const shortLink = (id) => `<a tabindex="0" data-go="${esc(id)}">${nameWithId(id)}</a>`;
 function joinBox(n) {
   const sj = n && n.storeJoin;
   if (!sj) return "";
-  const joinRule = sj.join ? `<div class="lab"><b>本节点汇合规则 (join):</b> ${esc(sj.join)}</div>` : `<div class="lab" style="color:var(--chg)"><b>缺少 | join: 声明</b> — 请核对下方各存储的范围与同步周期是否一致</div>`;
+  const joinRule = sj.join ? `<div class="lab"><b>${t("joinRule")}</b> ${esc(sj.join)}</div>` : `<div class="lab" style="color:var(--chg)"><b>${t("missingJoin")}</b></div>`;
   const rows = sj.stores.map((st) => {
     const ch = st.chain || [];
-    const chain = ch.map((id, i) => {
-      if (i === 0) return shortLink(id);
-      const prev = ch[i - 1];
-      const async = D.edges.some((e) => e.async && inSub(e.from, prev) && inSub(e.to, id));
-      return ` <span class="lab">${async ? "~>" : "→"}</span> ` + shortLink(id);
-    }).join("");
-    const scope = st.scope ? `<div class="lab"><b>范围与口径 (scope):</b> ${esc(st.scope)}</div>` : `<div class="lab" style="color:var(--chg)"><b>缺少 | scope: 声明</b></div>`;
-    return `<li><b>${shortLink(st.store)}</b>${scope}<div class="lab">写入链路: ${chain}</div></li>`;
+    // Store-join chains contain IDs, not resolved edge transports. Do not invent arrows.
+    const chain = ch.map(shortLink).join(' <span class="lab">›</span> ');
+    const scope = st.scope ? `<div class="lab"><b>${t("scopeRule")}</b> ${esc(st.scope)}</div>` : `<div class="lab" style="color:var(--chg)"><b>${t("missingScope")}</b></div>`;
+    return `<li><b>${shortLink(st.store)}</b>${scope}<div class="lab">${t("writeChain")}: ${chain}</div></li>`;
   }).join("");
-  return `<div class="why"><b>多源数据汇合核对 (${sj.stores.length} 份独立写入存储)</b>${joinRule}<ul>${rows}</ul><p><button class="btn" data-hood="${esc(n.id)}">在画布上展开多源汇合链路</button></p></div>`;
+  return `<div class="why"><b>${t("joinCheck", {n: sj.stores.length})}</b>${joinRule}<ul>${rows}</ul><p><button class="btn" data-hood="${esc(n.id)}">${t("joinCanvas")}</button></p></div>`;
 }
 
 function renderDetail() {
@@ -987,56 +1052,101 @@ function renderDetail() {
   const n = byId.get(state.sel);
   if (state.flow && !n) {
     const f = D.flows.find((x) => x.id === state.flow);
-    el.innerHTML = `<h2>${esc(f.title)}</h2><div class="id">flow ${esc(f.id)}</div>${f.desc ? `<p>${esc(f.desc)}</p>` : ""}<h3>步骤 <span>${f.steps.length}</span></h3>${f.steps.map((s, i) => `<div class="step" tabindex="0" data-go="${esc(s.to)}"><b>${i + 1}</b><div>${esc(byId.get(s.from).title)} → ${esc(byId.get(s.to).title)}<div class="lab">${esc(s.note)}</div></div></div>`).join("")}<p><button class="btn" id="clearFlow">退出流程视图</button></p>`;
+    el.innerHTML = `<h2>${esc(f.title)}</h2><div class="id">flow ${esc(f.id)}</div>${f.desc ? `<p>${esc(f.desc)}</p>` : ""}
+      ${f.detail && f.detail.length ? `<h3>${t("details")}</h3><div class="detail">${esc(f.detail.join("\n"))}</div>` : ""}
+      ${f.refs && f.refs.length ? `<h3>${t("codeRefs")}</h3><ul>${f.refs.map((r) => `<li><code>${esc(r)}</code></li>`).join("")}</ul>` : ""}
+      <h3>${t("steps")} <span>${f.steps.length}</span></h3>${f.steps.map((s, i) => `<div class="step" tabindex="0" data-go="${esc(s.to)}"><b>${i + 1}</b><div>${esc((byId.get(s.from) || {title: s.from}).title)} ${esc(viewer.transport(s))} ${esc((byId.get(s.to) || {title: s.to}).title)}<div class="lab">${esc(s.note)}</div></div></div>`).join("")}<p class="lab">${t("transportHelp")}</p><p><button class="btn" id="clearFlow">${t("exitFlow")}</button></p>`;
     return;
   }
   if (!n) {
     const c = {core: 0, biz: 0, ext: 0}; D.nodes.forEach((x) => c[x.kind]++);
     const hubs = D.nodes.filter((x) => x.kind === "core" && x.fanin).sort((a, b) => b.fanin - a.fanin).slice(0, 5);
     const joins = D.nodes.filter((x) => x.storeJoin);
-    const joinSummary = joins.length ? `<h3>多源数据汇合点 <span>${joins.length}</span></h3><ul>${joins.map((j) => `<li>${shortLink(j.id)} <div class="lab">汇合 ${j.storeJoin.stores.map((s) => nameWithId(s.store)).join("、")}</div><button class="btn" data-hood="${esc(j.id)}">在画布上看汇合链路</button></li>`).join("")}</ul>` : "";
-    const versions = (D.fileVersions || []).map((f) => `<li><code>${esc(f.file || "当前文件")}</code><div class="lab">格式: ${esc(f.format || "未声明")} · 维护版本: ${esc(f.reviewed || "未知")}</div><div class="lab">${esc(f.advice)}</div></li>`).join("");
-    const stale = connectionLost ? `<p class="lab">无法读取当前文件，以下版本信息来自上一个可用快照。</p>` : D.diags.some((d) => d.level === "error") ? `<p class="lab">文件存在错误，以下版本信息来自上一个可用快照，不代表当前文件状态。</p>` : "";
-    el.innerHTML = `<h2>总览</h2><p class="lab">${c.core} 个通用节点,${c.biz} 个业务节点,${c.ext} 个外部系统。</p>${impactBox()}${joinSummary}${hubs.length ? `<h3>被依赖最多的通用节点</h3><ul>${hubs.map((h) => `<li>${link(h.id)} <span class="lab">被 ${h.fanin} 个依赖</span></li>`).join("")}</ul>` : ""}<h3>版本与维护</h3><p class="lab">Sysmap ${esc(D.programVersion || "未知")} · ${stale ? "上一个可用快照" : document.body.dataset.live ? "实时文件状态" : "离线生成时的状态"}</p>${stale}<ul>${versions}</ul><p class="lab">单击图里的节点看详情,双击进入下一层,Esc 返回上一层。拖动空白处平移,双指捏合或按住 Ctrl/⌘ 滚动缩放,+ - 0 键缩放。</p>`;
+    const joinSummary = joins.length ? `<h3>${t("joinPoints")} <span>${joins.length}</span></h3><ul>${joins.map((j) => `<li>${shortLink(j.id)} <div class="lab">${t("joins")} ${j.storeJoin.stores.map((s) => nameWithId(s.store)).join(", ")}</div><button class="btn" data-hood="${esc(j.id)}">${t("joinCanvas")}</button></li>`).join("")}</ul>` : "";
+    const versions = (D.fileVersions || []).map((f) => `<li><code>${esc(f.file || t("currentFile"))}</code><div class="lab">${t("formatVersion", {format: esc(f.format || t("undeclared")), reviewed: esc(f.reviewed || t("unknown"))})}</div><div class="lab">${esc(f.advice)}</div></li>`).join("");
+    const stale = connectionLost ? `<p class="lab">${t("staleRead")}</p>` : D.diags.some((d) => d.level === "error") ? `<p class="lab">${t("staleErrors")}</p>` : "";
+    el.innerHTML = `<h2>${t("overview")}</h2><p class="lab">${t("kindStats", c)}</p>${impactBox()}${joinSummary}${hubs.length ? `<h3>${t("hubs")}</h3><ul>${hubs.map((h) => `<li>${link(h.id)} <span class="lab">${t("depended", {n: h.fanin})}</span></li>`).join("")}</ul>` : ""}<h3>${t("maintenance")}</h3><p class="lab">Sysmap ${esc(D.programVersion || t("unknown"))} · ${t(stale ? "snapshot" : document.body.dataset.live ? "live" : "offline")}</p>${stale}<ul>${versions}</ul><p class="lab">${t("usage")}</p>`;
     return;
   }
   const out = new Map(), inn = new Map();
   for (const e of D.edges) {
-    if (inSub(e.from, n.id) && !inSub(e.to, n.id)) { const g = out.get(e.to) || []; if (e.label) g.push(e.label); out.set(e.to, g); }
-    if (inSub(e.to, n.id) && !inSub(e.from, n.id)) { const g = inn.get(e.from) || []; if (e.label) g.push(e.label); inn.set(e.from, g); }
+    if (inSub(e.from, n.id) && !inSub(e.to, n.id)) { const g = out.get(e.to) || []; g.push(e); out.set(e.to, g); }
+    if (inSub(e.to, n.id) && !inSub(e.from, n.id)) { const g = inn.get(e.from) || []; g.push(e); inn.set(e.from, g); }
   }
-  const lst = (m) => [...m].map(([id, labs]) => `<li>${link(id)} <span class="lab">${KIND[byId.get(id).kind]}</span>${labs.length ? `<div class="lab">${esc(labs.join(" · "))}</div>` : ""}</li>`).join("");
+  const lst = (m) => [...m].map(([id, edges]) => `<li>${link(id)} <span class="lab">${KIND[byId.get(id).kind]}</span>${edges.map((e) => `${e.label ? `<div class="lab">${esc(e.label)}</div>` : ""}
+    ${e.detail && e.detail.length ? `<div class="lab">${t("details")}</div><div class="detail">${esc(e.detail.join("\n"))}</div>` : ""}
+    ${e.refs && e.refs.length ? `<div class="lab">${t("codeRefs")}</div><ul>${e.refs.map((r) => `<li><code>${esc(r)}</code></li>`).join("")}</ul>` : ""}`).join("")}</li>`).join("");
   const flows = D.flows.filter((f) => f.steps.some((s) => inSub(s.from, n.id) || inSub(s.to, n.id)));
   const item = D.impact.items.find((i) => i.id === n.id);
   const path = anc(n.id).reverse();
   const diagrams = n.diagrams || [];
   const refs = n.refs.filter((r) => !isDiagramRef(r));
-  el.innerHTML = `<div class="kindline ${n.kind}">${KIND[n.kind]}${n.kind === "core" ? "边界" : n.kind === "biz" ? "节点" : "系统"} ${n.mark ? `<span class="tag ${n.mark === "+" ? "new" : "chg"}">${n.mark === "+" ? "计划新增" : "计划修改"}</span>` : ""}</div><h2>${esc(n.title)}</h2><div class="id">${esc(n.id)}${path.length ? " · 位于 " + path.map((p) => esc(byId.get(p).title)).join(" › ") : ""}</div>${n.desc ? `<p>${esc(n.desc)}</p>` : ""}__TASK_DETAIL__${!n.storeJoin && neighbours(n.id).length ? `<p><button class="btn" data-hood="${esc(n.id)}">看周围的相关节点</button></p>` : ""}${joinBox(n)}${whyBox(n.id)}${item ? impactBox(item) : ""}${diagrams.length ? `<h3>架构图 <span>${diagrams.length}</span></h3>${diagrams.map((d, i) => `<div class="diagram-card"><div class="diagram-head"><code title="${esc(d.path)}">${esc(d.path).replace(/\//g, "/<wbr>")}</code></div><div class="diagram-preview pele-theme" data-preview="${i}"></div><div class="diagram-foot"><button class="btn" data-diagram="${esc(n.id)}" data-index="${i}">在画布中查看</button></div></div>`).join("")}` : ""}${n.detail.length ? `<h3>详细说明</h3><div class="detail">${esc(n.detail.join("\n"))}</div>` : ""}${refs.length ? `<h3>代码位置</h3><ul>${refs.map((r) => `<li><code>${esc(r)}</code></li>`).join("")}</ul>` : ""}${n.children.length ? `<h3>包含的子节点 <span>${n.children.length}</span></h3><ul>${n.children.map((c) => `<li>${link(c)} <span class="lab">${KIND[byId.get(c).kind]}</span></li>`).join("")}</ul><p><button class="btn" data-enter="${esc(n.id)}">${ic("in")} 进入这一层</button></p>` : ""}${out.size ? `<h3>依赖 <span>${out.size}</span></h3><ul>${lst(out)}</ul>` : ""}${inn.size ? `<h3>被依赖 <span>${inn.size}</span></h3><ul>${lst(inn)}</ul>` : ""}${flows.length ? `<h3>参与的流程</h3><ul>${flows.map((f) => `<li><a tabindex="0" data-flow="${esc(f.id)}">${esc(f.title)}</a></li>`).join("")}</ul>` : ""}`;
+  el.innerHTML = `<div class="kindline ${n.kind}">${t(n.kind + "Node")} ${n.mark ? planTag(n.mark) : ""}</div>
+    <h2>${esc(n.title)}</h2><div class="id">${esc(n.id)}${path.length ? t("located") + path.map((p) => esc(byId.get(p).title)).join(" › ") : ""}</div>${n.desc ? `<p>${esc(n.desc)}</p>` : ""}__TASK_DETAIL__
+    ${!n.storeJoin && neighbours(n.id).length ? `<p><button class="btn" data-hood="${esc(n.id)}">${t("neighbours")}</button></p>` : ""}${joinBox(n)}${whyBox(n.id)}${item ? impactBox(item) : ""}
+    ${diagrams.length ? `<h3>${t("architecture")} <span>${diagrams.length}</span></h3>${diagrams.map((d, i) => `<div class="diagram-card"><div class="diagram-head"><code title="${esc(d.path)}">${esc(d.path).replace(/\//g, "/<wbr>")}</code></div><div class="diagram-preview pele-theme" data-preview="${i}"></div><div class="diagram-foot"><button class="btn" data-diagram="${esc(n.id)}" data-index="${i}">${t("viewDiagram")}</button></div></div>`).join("")}` : ""}
+    ${n.detail.length ? `<h3>${t("details")}</h3><div class="detail">${esc(n.detail.join("\n"))}</div>` : ""}
+    ${refs.length ? `<h3>${t("codeRefs")}</h3><ul>${refs.map((r) => `<li><code>${esc(r)}</code></li>`).join("")}</ul>` : ""}
+    ${n.children.length ? `<h3>${t("children")} <span>${n.children.length}</span></h3><ul>${n.children.map((c) => `<li>${link(c)} <span class="lab">${KIND[byId.get(c).kind]}</span></li>`).join("")}</ul><p><button class="btn" data-enter="${esc(n.id)}">${ic("in")} ${t("enter")}</button></p>` : ""}
+    ${out.size ? `<h3>${t("outgoing")} <span>${out.size}</span></h3><ul>${lst(out)}</ul>` : ""}${inn.size ? `<h3>${t("incoming")} <span>${inn.size}</span></h3><ul>${lst(inn)}</ul>` : ""}
+    ${flows.length ? `<h3>${t("participates")}</h3><ul>${flows.map((f) => `<li><a tabindex="0" data-flow="${esc(f.id)}">${esc(f.title)}</a></li>`).join("")}</ul>` : ""}`;
   // The panel is narrow, so the card is a thumbnail; the canvas view renders it at full size.
   el.querySelectorAll("[data-preview]").forEach((box) => {
     const d = diagrams[Number(box.dataset.preview)];
     try { box.innerHTML = pele.render(d.text, {links: false, images: false}).svg; }
     catch (e) { box.innerHTML = `<span class="lab">${esc((e && e.message) || String(e))}</span>`; }
   });
+  localizeOverlays();
 }
 
 function renderChrome() {
-  $("sysTitle").textContent = D.title || "系统地图";
-  document.title = (state.scope ? byId.get(state.scope).title + " · " : "") + (D.title || "系统地图");
+  document.documentElement.lang = language === "zh" ? "zh-CN" : "en";
+  document.querySelectorAll("[data-text]").forEach((el) => { el.textContent = t(el.dataset.text); });
+  document.querySelectorAll("[data-label]").forEach((el) => el.setAttribute("aria-label", t(el.dataset.label)));
+  document.querySelectorAll("[data-title]").forEach((el) => { el.title = t(el.dataset.title); });
+  document.querySelectorAll("[data-hops]").forEach((el) => { el.textContent = t("hops", {n: el.dataset.hops}); });
+  $("language").textContent = t("languageButton");
+  $("language").setAttribute("aria-label", t("languageSwitch"));
+  $("search").placeholder = t("search");
+  searchChrome();
+  $("toggleSidebars").textContent = t($("app").classList.contains("diagram-expanded") ? "showSidebars" : "hideSidebars");
+  $("sysTitle").textContent = D.title || t("systemMap");
+  document.title = (state.scope ? byId.get(state.scope).title + " · " : "") + (D.title || t("systemMap"));
   const dark = document.documentElement.dataset.theme === "dark";
   // The icon sits on the side the knob has left, like the switch on obsidian.md.
   $("theme").innerHTML = `<span class="knob"></span><svg class="ic" style="${dark ? "left" : "right"}:5px" width="14" height="14"><use href="#i-${dark ? "moon" : "sun"}"/></svg>`;
   $("theme").setAttribute("aria-checked", String(dark));
-  $("theme").title = dark ? "切换到浅色" : "切换到深色";
+  $("theme").title = t(dark ? "lightTheme" : "darkSwitch");
   const w = $("warn"), errs = D.diags.filter((d) => d.level === "error").length;
   w.hidden = !D.diags.length;
-  w.innerHTML = `${ic("warn")} ${errs ? "文件有错误" : "文件有提示"} · ${D.diags.length}`;
+  w.innerHTML = `${ic("warn")} ${t(errs ? "errors" : "warnings")} · ${D.diags.length}`;
   const b = $("banner");
   b.classList.toggle("err", errs > 0);
   if (!D.diags.length) b.classList.remove("on"); else if (errs) b.classList.add("on");
-  b.innerHTML = (errs ? "文件有错误,页面显示的是上一个可用版本。" : "提示:") + "<br>" + D.diags.slice(0, 8).map((d) => `${d.file ? esc(d.file) + ":" + d.line : "第 " + d.line + " 行"} [${d.level}] ${esc(d.msg)}`).join("<br>");
-  if (connectionLost) { b.classList.add("on", "err"); b.textContent = "无法连接服务或读取文件，页面显示的是上一个可用快照。"; }
+  b.innerHTML = t(errs ? "errorBanner" : "notice") + "<br>" + D.diags.slice(0, 8).map((d) => `${d.file ? esc(d.file) + ":" + d.line : t("line", {n: d.line})} [${d.level}] ${esc(d.msg)}`).join("<br>");
+  if (connectionLost) { b.classList.add("on", "err"); b.textContent = t("disconnected"); }
   $("outer").setAttribute("aria-pressed", String(showOuter));
+}
+
+// Optional badge assets predate localization. Update only their owned chrome, never task text.
+function localizeOverlays() {
+  document.querySelectorAll(".diagbadge").forEach((el) => {
+    const row = el.closest("[data-id]"), n = row && byId.get(row.dataset.id);
+    const count = n ? (n.diagrams || []).length : 0;
+    el.textContent = t("diagram") + " " + count; el.title = el.textContent;
+  });
+  document.querySelectorAll(".taskbadge").forEach((el) => {
+    const row = el.closest("[data-id]"), n = byId.get(row ? row.dataset.id : state.sel), p = n && n.progress;
+    if (p) el.title = `${p.done}/${p.total} ${t("done")} · ${p.doing} ${t("doing")}`;
+  });
+  const n = byId.get(state.sel), p = n && n.progress;
+  const progress = $("detail").querySelector(".taskprogress > .lab");
+  if (progress && p) progress.textContent = `${p.done} ${t("done")} · ${p.doing} ${t("doing")} · ${p.total - p.done - p.doing} ${t("todo")}`;
+  $("detail").querySelectorAll(".tasklist .tstate").forEach((el) => {
+    el.textContent = t(el.parentElement.classList.contains("t-done") ? "done" : el.parentElement.classList.contains("t-doing") ? "doing" : "todo");
+  });
+  const list = $("detail").querySelector(".tasklist");
+  if (n && list && list.previousElementSibling) list.previousElementSibling.innerHTML = `${t("tasks")} <span>${(n.tasks || []).length}</span>`;
 }
 
 // Moving to another level or flow is a step in the browser history, so Back and Forward work
@@ -1137,8 +1247,7 @@ function closeMenu() {
     $("searchBox").hidden = true;
     $("searchStatus").hidden = true;
     $("searchToggle").setAttribute("aria-expanded", "false");
-    $("searchToggle").setAttribute("aria-label", "搜索节点");
-    $("searchToggle").title = "搜索节点 (/)";
+    searchChrome();
   }
 }
 function reveal(id) {
@@ -1160,8 +1269,7 @@ function setSearchOpen(on) {
   if (on && $("app").classList.contains("diagram-expanded")) $("toggleSidebars").click();
   $("searchBox").hidden = !on;
   $("searchToggle").setAttribute("aria-expanded", String(on));
-  $("searchToggle").setAttribute("aria-label", on ? "关闭搜索" : "搜索节点");
-  $("searchToggle").title = on ? "关闭搜索" : "搜索节点 (/)";
+  searchChrome();
   if (on) {
     if (matchMedia("(max-width:1100px)").matches) { document.body.classList.add("menu-open"); $("menu").setAttribute("aria-expanded", "true"); }
     $("search").focus();
@@ -1170,9 +1278,16 @@ function setSearchOpen(on) {
   }
 }
 
+function searchChrome() {
+  const on = !$("searchBox").hidden;
+  $("searchToggle").setAttribute("aria-label", t(on ? "closeSearch" : "search"));
+  $("searchToggle").title = t(on ? "closeSearch" : "search") + (on ? "" : " (/)");
+}
+
 document.addEventListener("click", (ev) => {
   if (suppressClick) { suppressClick = false; return; }
   const t = ev.target;
+  if (t.closest("#language")) { language = language === "en" ? "zh" : "en"; renderAll(); return; }
   const caret = t.closest("[data-caret]");
   if (caret) { const id = caret.dataset.caret; open.has(id) ? open.delete(id) : open.add(id); renderSide(); return; }
   const row = t.closest(".orow");
@@ -1195,7 +1310,7 @@ document.addEventListener("click", (ev) => {
   if (t.closest("#toggleSidebars")) {
     const expanded = $("app").classList.toggle("diagram-expanded");
     $("toggleSidebars").setAttribute("aria-expanded", String(!expanded));
-    $("toggleSidebars").textContent = expanded ? "显示侧栏" : "隐藏侧栏";
+    $("toggleSidebars").textContent = LANG[language][expanded ? "showSidebars" : "hideSidebars"];
     if (viewMode !== "free") applyView();
     return;
   }

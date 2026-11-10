@@ -16,24 +16,28 @@ const usage = `sysmap: a system map an agent can maintain and a person can brows
 
   sysmap outline [file] [-d N] [id]   tree of the system (default depth 2), or of one node
   sysmap show <id...|flow> [file]     zoom into node(s), or print a flow's steps
-  sysmap show --planned [file]        zoom into every planned (+ or ~) node in one shot
+  sysmap show --planned [file]        zoom into every planned (+, ~ or -) node in one shot
   sysmap find <query> [file]          search ids, titles, descriptions, details and @ refs
-  sysmap find --caveats [file]        list nodes with unverified: or open: caveats
-  sysmap check [file] [--refs] [--touched files]  validate rules, @ refs and touched files
-  sysmap impact [file] [--json]       reach, @ refs, caveats and tasks of + and ~ nodes
-  sysmap accept [file]                drop the + and ~ markers in every file once shipped
+  sysmap find --caveats [file]        list node, edge and flow caveats
+  sysmap check [file] [--refs] [--strict] [--json]  validate rules and references
+  sysmap check [file] --touched files [--coverage]  check planned ownership or CI coverage
+  sysmap impact [id...] [file] [--json]  inspect planned changes or an in-memory what-if
+  sysmap accept [file]                validate and apply shipped node/edge plans
   sysmap build [file] [-o out.html]   write one shareable HTML file
   sysmap serve [file] [-addr host:port]  show in the browser and follow edits
   sysmap json [file]                  the model as JSON
   sysmap spec                         the file format, for writing a map
+  sysmap guide                        the versioned agent workflow
   sysmap version
 
 file ends in .smap or contains a /; any other word is a node id (for find, the query).
 A node id is local to its file and may not contain a dot; a mounted node is addressed as
 <mount>.<id>, and a bind target may be dotted. file defaults to $SYSMAP_FILE, system.smap,
-then .sysmap/system.smap. --refs resolves @ path[:line] from the nearest ancestor of the
+then .sysmap/system.smap. Use ./path for an ambiguous extensionless impact filename.
+--refs resolves @ path[:line] (format 2 also supports @ path#Symbol) from the nearest ancestor of the
 map file that contains .git, or from the map file's own directory. --touched <files> on
-check warns when a changed code file is not covered by a + or ~ node.
+check warns when a changed code file is not covered by a planned owner. --coverage
+checks ownership without plan marks; --strict fails on warnings; --json prints one report.
 --tasks <file> joins a Markdown checklist for serve, build, json, check, show and impact;
 it is never read without the flag and never changes the .smap.
 `
@@ -49,10 +53,22 @@ func run(args []string) int {
 	cmd, rest := args[0], args[1:]
 	switch cmd {
 	case "version", "-v", "--version":
+		if len(rest) > 0 {
+			return fail("unexpected argument %q", rest[0])
+		}
 		fmt.Println(smap.ProgramVersion)
 		return 0
 	case "spec":
+		if len(rest) > 0 {
+			return fail("unexpected argument %q", rest[0])
+		}
 		fmt.Print(smap.Spec)
+		return 0
+	case "guide":
+		if len(rest) > 0 {
+			return fail("unexpected argument %q", rest[0])
+		}
+		fmt.Print(smap.Guide)
 		return 0
 	}
 
@@ -67,6 +83,8 @@ func run(args []string) int {
 	out := fs.String("o", "sysmap.html", "output file")
 	addr := fs.String("addr", "127.0.0.1:4317", "listen address")
 	asJSON := fs.Bool("json", false, "machine-readable output")
+	strict := fs.Bool("strict", false, "fail check on warnings as well as errors")
+	coverage := fs.Bool("coverage", false, "check touched file coverage without requiring plan markers")
 	refs := fs.Bool("refs", false, "verify @ path[:line] references")
 	caveats := fs.Bool("caveats", false, "list nodes with unverified: or open: caveats")
 	planned := fs.Bool("planned", false, "show all planned (+ and ~) nodes")
@@ -77,14 +95,36 @@ func run(args []string) int {
 	if err != nil {
 		return 2
 	}
-	if *tasks != "" && cmd != "serve" && cmd != "build" && cmd != "json" && cmd != "check" && cmd != "show" && cmd != "impact" {
-		return fail("--tasks is only supported by serve, build, json, check, show and impact")
+	allowed := map[string][]string{
+		"outline": {"d"}, "show": {"planned", "tasks"}, "find": {"caveats"},
+		"check":  {"refs", "touched", "tasks", "json", "strict", "coverage"},
+		"impact": {"json", "tasks"}, "build": {"o", "tasks"},
+		"serve": {"addr", "tasks"}, "json": {"tasks"},
 	}
-	if *planned && cmd != "show" {
-		return fail("--planned is only supported by show")
+	var flagError string
+	fs.Visit(func(f *flag.Flag) {
+		for _, name := range allowed[cmd] {
+			if name == f.Name {
+				return
+			}
+		}
+		var commands []string
+		for _, c := range []string{"outline", "show", "find", "check", "impact", "build", "serve", "json"} {
+			for _, name := range allowed[c] {
+				if name == f.Name {
+					commands = append(commands, c)
+				}
+			}
+		}
+		if flagError == "" {
+			flagError = fmt.Sprintf("--%s is only supported by %s", f.Name, strings.Join(commands, ", "))
+		}
+	})
+	if flagError != "" {
+		return fail("%s", flagError)
 	}
-	if len(touched) > 0 && cmd != "check" {
-		return fail("--touched is only supported by check")
+	if *coverage && len(touched) == 0 {
+		return fail("--coverage requires --touched")
 	}
 
 	// show takes one or more ids (or --planned); outline takes an optional id last. Anything
@@ -102,7 +142,7 @@ func run(args []string) int {
 			file = p
 		case cmd == "find":
 			words = append(words, p)
-		case cmd == "show" && !isMapArg:
+		case (cmd == "show" || cmd == "impact") && !isMapArg:
 			ids = append(ids, p)
 		case id == "" && !isMapArg:
 			id = p
@@ -121,11 +161,17 @@ func run(args []string) int {
 		}
 	} else if cmd == "show" && *planned && len(ids) > 0 {
 		return fail("show --planned takes no node id")
-	} else if cmd != "show" && cmd != "outline" && id != "" {
+	} else if cmd != "show" && cmd != "outline" && cmd != "impact" && id != "" {
+		if file != "" {
+			return fail("unexpected argument %q", id)
+		}
 		file, id = id, ""
 	}
 	path, err := smap.Resolve(file)
 	if err != nil {
+		if cmd == "check" && *asJSON {
+			return printCheckReport(nil, []smap.Diag{{File: file, Level: "error", Msg: err.Error()}}, nil, *strict)
+		}
 		return fail("%v", err)
 	}
 
@@ -140,14 +186,14 @@ func run(args []string) int {
 		if smap.HasErrors(diags) {
 			return 1
 		}
-		n, err := smap.AcceptFiles(m.Files)
+		n, written, err := smap.AcceptFiles(m.Files)
 		if err != nil {
 			return fail("%v", err)
 		}
-		if len(m.Files) == 1 {
-			fmt.Printf("removed %d marker(s) in %s\n", n, path)
+		if len(written) == 1 {
+			fmt.Printf("removed %d marker(s) in %s\n", n, written[0])
 		} else {
-			fmt.Printf("removed %d marker(s) in %d files\n", n, len(m.Files))
+			fmt.Printf("removed %d marker(s) in %d files\n", n, len(written))
 		}
 		return 0
 	case "serve":
@@ -159,19 +205,33 @@ func run(args []string) int {
 
 	src, m, diags, err := smap.Load(path)
 	if err != nil {
+		if cmd == "check" && *asJSON {
+			return printCheckReport(nil, []smap.Diag{{File: path, Level: "error", Msg: err.Error()}}, nil, *strict)
+		}
 		return fail("%v", err)
 	}
+	resolvedRefs := []smap.ResolvedRef{}
 	if cmd == "check" && *refs {
-		diags = append(diags, m.CheckRefs()...)
+		refDiags, resolved := m.CheckReferences()
+		diags = append(diags, refDiags...)
+		resolvedRefs = resolved
 	}
 	if cmd == "check" && len(touched) > 0 {
-		diags = append(diags, m.CheckTouched(touched)...)
+		if *coverage {
+			diags = append(diags, m.CheckCoverage(touched)...)
+		} else {
+			diags = append(diags, m.CheckTouched(touched)...)
+		}
 	}
 	var overlay *smap.TaskOverlay
 	var ownTasks map[string][]smap.Task
 	if *tasks != "" {
 		taskSrc, list, taskDiags, err := smap.LoadTasks(*tasks)
 		if err != nil {
+			if cmd == "check" && *asJSON {
+				diags = append(diags, smap.Diag{File: *tasks, Level: "error", Msg: fmt.Sprintf("cannot read tasks: %v", err)})
+				return printCheckReport(m, diags, resolvedRefs, *strict)
+			}
 			return fail("cannot read tasks %s: %v", *tasks, err)
 		}
 		overlay = &smap.TaskOverlay{Source: taskSrc, Tasks: list}
@@ -181,6 +241,9 @@ func run(args []string) int {
 			diags = append(diags, m.CheckTasks(list, *tasks)...)
 		}
 	}
+	if cmd == "check" && *asJSON {
+		return printCheckReport(m, diags, resolvedRefs, *strict)
+	}
 	printDiagnostics(path, cmd == "check", diags)
 	if smap.HasErrors(diags) {
 		return 1
@@ -188,8 +251,14 @@ func run(args []string) int {
 
 	switch cmd {
 	case "check":
+		for _, r := range resolvedRefs {
+			fmt.Printf("%s:%d: %s resolved to %s:%v\n", r.File, r.Line, r.Ref, r.Path, r.Lines)
+		}
 		fmt.Printf("ok: %d nodes, %d edges, %d flows\n", len(m.Nodes), len(m.Edges), len(m.Flows))
 		fmt.Print(m.VersionText())
+		if *strict && len(diags) > 0 {
+			return 1
+		}
 	case "outline":
 		text, err := m.Outline(id, *depth)
 		if err != nil {
@@ -217,9 +286,18 @@ func run(args []string) int {
 		if *caveats {
 			fmt.Print(m.FindCaveats())
 		} else {
-			fmt.Print(m.Find(query))
+			result := m.Find(query)
+			if result == "" {
+				fmt.Fprintf(os.Stderr, "no match for %q\n", query)
+			}
+			fmt.Print(result)
 		}
 	case "impact":
+		for _, id := range ids {
+			if err := m.WhatIf(id); err != nil {
+				return fail("%v", err)
+			}
+		}
 		imp := m.Impact()
 		if *asJSON {
 			enc := json.NewEncoder(os.Stdout)
@@ -319,6 +397,33 @@ func (s *stringListFlag) String() string { return strings.Join(*s, ",") }
 func (s *stringListFlag) Set(v string) error {
 	*s = append(*s, v)
 	return nil
+}
+
+func printCheckReport(m *smap.Model, diags []smap.Diag, resolvedRefs []smap.ResolvedRef, strict bool) int {
+	if m == nil {
+		m = &smap.Model{}
+	}
+	versions := append([]smap.FileVersion{}, m.FileVersions...)
+	for i := range versions {
+		versions[i].Advice = versions[i].Guidance()
+	}
+	ok := !smap.HasErrors(diags) && (!strict || len(diags) == 0)
+	report := struct {
+		OK           bool               `json:"ok"`
+		Nodes        int                `json:"nodes"`
+		Edges        int                `json:"edges"`
+		Flows        int                `json:"flows"`
+		Diagnostics  []smap.Diag        `json:"diagnostics"`
+		Versions     []smap.FileVersion `json:"versions"`
+		ResolvedRefs []smap.ResolvedRef `json:"resolvedRefs"`
+	}{ok, len(m.Nodes), len(m.Edges), len(m.Flows), append([]smap.Diag{}, diags...), versions, append([]smap.ResolvedRef{}, resolvedRefs...)}
+	if err := json.NewEncoder(os.Stdout).Encode(report); err != nil {
+		return fail("%v", err)
+	}
+	if !ok {
+		return 1
+	}
+	return 0
 }
 
 func fail(format string, args ...any) int {

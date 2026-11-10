@@ -3,6 +3,7 @@ package smap
 import (
 	"fmt"
 	"net/http"
+	"reflect"
 	"strings"
 	"sync"
 )
@@ -11,6 +12,18 @@ import (
 // follows edits. The tasks file, when given, is re-read the same way. A file with errors
 // keeps the last good model and reports the errors.
 func Serve(path, tasksPath, addr string) error {
+	if _, _, _, err := Load(path); err != nil {
+		return err
+	}
+	if tasksPath != "" {
+		fmt.Printf("serving %s with %s on http://%s\n", path, tasksPath, addr)
+	} else {
+		fmt.Printf("serving %s on http://%s\n", path, addr)
+	}
+	return http.ListenAndServe(addr, serveHandler(path, tasksPath))
+}
+
+func serveHandler(path, tasksPath string) http.Handler {
 	var mu sync.Mutex
 	type snapshot struct {
 		src   string
@@ -19,6 +32,9 @@ func Serve(path, tasksPath, addr string) error {
 	}
 	var last snapshot
 	var haveLast bool
+	var cached snapshot
+	var cachedDiags []Diag
+	var cachedJSON []byte
 
 	current := func() (string, *Model, *TaskOverlay, []Diag, error) {
 		src, m, diags, err := Load(path)
@@ -34,8 +50,6 @@ func Serve(path, tasksPath, addr string) error {
 			tasks = &TaskOverlay{Source: taskSrc, Tasks: list}
 			diags = append(diags, taskDiags...)
 		}
-		mu.Lock()
-		defer mu.Unlock()
 		if HasErrors(diags) {
 			if !haveLast {
 				var lines []string
@@ -57,6 +71,8 @@ func Serve(path, tasksPath, addr string) error {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
 		if r.URL.Path != "/" {
 			http.NotFound(w, r)
 			return
@@ -70,6 +86,8 @@ func Serve(path, tasksPath, addr string) error {
 		w.Write(m.HTMLWithTasks(src, tasks, diags, true))
 	})
 	mux.HandleFunc("/data.json", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
 		src, m, tasks, diags, err := current()
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -77,12 +95,12 @@ func Serve(path, tasksPath, addr string) error {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
-		w.Write(m.JSONWithTasks(src, tasks, diags))
+		if cachedJSON == nil || cached.src != src || !reflect.DeepEqual(cached.tasks, tasks) || !reflect.DeepEqual(cachedDiags, diags) {
+			cachedJSON = m.JSONWithTasks(src, tasks, diags)
+			cached = snapshot{src: src, tasks: tasks}
+			cachedDiags = append([]Diag(nil), diags...)
+		}
+		w.Write(cachedJSON)
 	})
-	if tasksPath != "" {
-		fmt.Printf("serving %s with %s on http://%s\n", path, tasksPath, addr)
-	} else {
-		fmt.Printf("serving %s on http://%s\n", path, addr)
-	}
-	return http.ListenAndServe(addr, mux)
+	return mux
 }

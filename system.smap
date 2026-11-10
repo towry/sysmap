@@ -1,0 +1,67 @@
+# sysmap-format: 2
+# The map of this repository itself. `sysmap check --refs system.smap` verifies
+# that every @ ref below still resolves.
+system "sysmap" : a system map an agent can maintain in text and a person can browse in one HTML page
+
+biz cli "CLI" : routes commands, parses flags, prints diagnostics
+  @ main.go#run
+core loader "Load and accept" : reads the map, composes mounts and binds, applies plans
+  @ internal/smap/file.go#Load
+  @ internal/smap/file.go#AcceptFiles
+core parser "Parser" : the sysmap language, line by line
+  @ internal/smap/parse.go#Parse
+core composer "Mounts and binds" : joins mounted files and rewires bound stubs
+  @ internal/smap/compose.go#expand
+core model "Graph model" : dependency reach, store write chains, store joins
+  @ internal/smap/model.go#DependentPaths
+core checker "Checks and gates" : boundary rules, caveats, refs, accept gates
+  @ internal/smap/check.go#CheckReferences
+core impact "Impact" : planned-change reach and the in-memory what-if
+  @ internal/smap/impact.go#WhatIf
+core reports "Text reports" : outline, show, find and caveats for the terminal
+  @ internal/smap/text.go#Outline
+core render "Render" : viewer JSON and the one-file HTML page built from template.html and vendored dagre, panzoom and Pele
+  @ internal/smap/render.go#HTMLWithTasks
+  @ internal/smap/template.html
+core serve "Browser server" : serves the page and follows map edits
+  @ internal/smap/serve.go#Serve
+core tasks "Tasks overlay" : joins a Markdown checklist at view time
+  @ internal/smap/tasks.go#ParseTasks
+core version "Release guidance" : reviewed-with advice and the release change table
+  @ internal/smap/version.go#Guidance
+biz docs "Versioned docs" : spec and agent guide printed by the CLI
+  @ internal/smap/spec.go#Spec
+  @ internal/smap/guide.go#Guide
+
+# command surface
+cli -> loader : load the map
+cli -> checker : check, check --refs, --touched, accept gates
+cli -> impact : impact and what-if
+cli -> reports : outline, show, find
+cli -> render : build and json
+cli -> serve : serve
+cli -> tasks : --tasks overlay
+cli -> version : version banner and review advice
+cli -> docs : spec and guide
+
+# inside the library
+loader -> parser : parse each file
+loader -> composer : expand mounts and binds
+loader -> checker : composed-model rules
+composer -> parser : parse each mounted file
+checker -> model : rules read the graph
+impact -> model : dependent paths and store joins
+impact -> tasks : planned node task lines
+reports -> model : read the tree
+reports -> tasks : show merges task badges
+render -> model : viewer data from the graph
+serve -> loader : reload on request and file change
+serve -> render : page and data.json
+tasks -> model : roll up and check tasks per node
+
+flow command_run "A command run" : from argv to the printed answer
+  cli -> loader : read the map and every mount
+  loader -> parser : parse each file
+  loader -> composer : expand mounts and binds
+  loader -> checker : composed-model rules
+  cli -> reports : print the answer

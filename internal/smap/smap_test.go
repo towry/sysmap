@@ -4,9 +4,25 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
+
+func TestFlowTransportComesFromMatchingEdges(t *testing.T) {
+	m := mustParse(t, "biz a\nbiz b\nbiz c\na ~> b\nb -> c\nflow deliver\n  a -> b : publish\n  b ~> c : call\n")
+	out, err := m.Show("deliver")
+	if err != nil || !strings.Contains(out, "a ~> b : publish") || !strings.Contains(out, "b -> c : call") {
+		t.Fatalf("flow transport: %q %v", out, err)
+	}
+	var v viewData
+	if err := json.Unmarshal(m.JSON("source", nil), &v); err != nil {
+		t.Fatal(err)
+	}
+	if v.Flows[0].Steps[0].Async == nil || !*v.Flows[0].Steps[0].Async || v.Flows[0].Steps[1].Async == nil || *v.Flows[0].Steps[1].Async {
+		t.Fatalf("JSON transport: %+v", v.Flows[0].Steps)
+	}
+}
 
 const shop = `
 system "Shop"
@@ -929,12 +945,15 @@ func TestAcceptFilesDropsMarkersInEveryFile(t *testing.T) {
 + biz new "New"
 `)
 	m, _ := loadModel(t, root)
-	n, err := AcceptFiles(m.Files)
+	n, written, err := AcceptFiles(m.Files)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if n != 2 {
 		t.Fatalf("removed %d markers, want 2", n)
+	}
+	if !slices.Equal(written, []string{root, child}) {
+		t.Fatalf("written files = %v, want root and child in order", written)
 	}
 	for path, want := range map[string]string{
 		root:  "core a \"A\"\n  mount child.smap\nbiz new \"New\"\n",
@@ -1327,10 +1346,10 @@ biz steady "Steady"
 	if len(acceptDiags) != 2 {
 		t.Fatalf("CheckAccept = %+v, want 2 errors (open caveat and missing new_gate.go)", acceptDiags)
 	}
-	if acceptDiags[0].File != child || acceptDiags[0].Line != 2 || !strings.Contains(acceptDiags[0].Msg, `planned node "sub.gate" still has an open: caveat`) {
+	if acceptDiags[0].File != child || acceptDiags[0].Line != 2 || !strings.Contains(acceptDiags[0].Msg, `planned node "gate" still has an open: caveat`) {
 		t.Errorf("open caveat diag = %+v", acceptDiags[0])
 	}
-	if acceptDiags[1].File != child || acceptDiags[1].Line != 4 || !strings.Contains(acceptDiags[1].Msg, `planned node "sub.gate" reference "app/new_gate.go": app/new_gate.go does not exist`) {
+	if acceptDiags[1].File != child || acceptDiags[1].Line != 4 || !strings.Contains(acceptDiags[1].Msg, `planned node "gate" reference "app/new_gate.go": app/new_gate.go does not exist`) {
 		t.Errorf("missing ref diag = %+v", acceptDiags[1])
 	}
 }
@@ -1994,11 +2013,13 @@ func TestSpecLeavesExamplesAtColumnZero(t *testing.T) {
 		t.Fatalf("spec lacks the indentation sentence %q", want)
 	}
 	for _, line := range []string{
-		`system "Name" : one line on what the system is`,
+		`# sysmap-format: 2`,
+		`system "Shop" : one line on what the system is`,
 		`core platform "Platform" : shared by many business nodes; change with care`,
-		`biz billing "Billing" : business-specific`,
+		`biz checkout "Checkout" : turns a cart into an order`,
+		`biz invoice "Invoice" : only it may mark an order invoiced`,
 		`ext stripe "Stripe" : outside the system`,
-		`invoice -> ledger : post entry      (-> call, ~> async)`,
+		`checkout -> ledger : post entry      (-> call, ~> async; arrows carry transport only)`,
 		`flow checkout "Checkout" : optional note`,
 		`core ml "ML pipeline" : research to the daily run`,
 		`ext platform_pg "Postgres" : shared database`,
@@ -2013,10 +2034,12 @@ func TestSpecLeavesExamplesAtColumnZero(t *testing.T) {
 		}
 	}
 	for _, line := range []string{
+		`  core order_store "Order store"`,
+		`    | store: authoritative order rows; written by checkout, read by invoice`,
 		`  core ledger "Ledger" : the only door for money movement`,
 		`    | extra lines of detail, shown when you zoom in`,
-		`  biz invoice "Invoice" : only it may mark an order invoiced`,
-		`  cart -> invoice : submit order    (steps follow the edges above)`,
+		`  | access: write`,
+		`  checkout -> order_store : submit order    (steps follow the edges above)`,
 		`  mount ../docs/architecture/ml.smap`,
 		`  bind postgres = platform_pg`,
 	} {
@@ -2299,7 +2322,7 @@ func TestFileVersionsInMountedMaps(t *testing.T) {
 
 func TestInvalidFileVersionDeclarations(t *testing.T) {
 	for _, source := range []string{
-		"# sysmap-format: 2\nbiz a\n",
+		"# sysmap-format: 99\nbiz a\n",
 		"# sysmap-format: 1\n# sysmap-format: 1\nbiz a\n",
 		"biz a\n# sysmap-format: 1\n",
 		"# sysmap-reviewed-with: v1.2.3-rc1\nbiz a\n",

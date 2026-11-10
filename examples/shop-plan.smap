@@ -9,7 +9,7 @@ core platform "Platform" : shared by every business area; change with care
   ~ core ledger "Ledger" : the only door for money movement
     | Every balance change is a double entry.
     | Never write to account tables outside this node.
-    @ app/ledger/ledger.ex:12
+    @ examples/shop-src/ledger.ex:1
   core events "Event bus" : at-least-once delivery between areas
   core notify "Notifications" : email, SMS and push senders
     core email "Email"
@@ -19,7 +19,7 @@ biz orders "Orders" : cart to paid order
   biz cart "Cart" : holds items before checkout
   biz checkout "Checkout" : turns a cart into an order and asks billing to charge it
     | Reserves stock first, then charges; a failed charge releases the reservation.
-    @ app/orders/checkout.ex:40
+    @ examples/shop-src/checkout.ex:1
     @ diagrams/checkout-states.mmd
     @ diagrams/payment-retry.mmd
   biz order_store "Order store" : source of truth for order state
