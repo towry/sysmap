@@ -143,20 +143,47 @@ func (m *Model) hasEdgesInSubtree(id string) bool {
 // writeConvergence prints the convergence section: visible nodes whose tree
 // line shows ←N with N >= 2, with their in-edges and (when present) out-edges.
 // The header count is FanIn(id), the same number printed on the tree line.
-// Row count can exceed N: FanIn counts a container and its child feeding one
-// hub once, but each edge lists its own source. Lines reuse the show edge
-// format ("<- source [kind] (file:line) (via inner) : label"); the section
+// Row count need not equal N: FanIn counts a container and its child feeding
+// one hub once, and an edge carried by a nested hub is listed there only.
+// Lines reuse the show edge format
+// ("<- source [kind] (file:line) (via inner) : label"); the section
 // omits source kind, file:line and |/@ detail to stay compact. Out-edges
-// of a hub whose targets are all hidden still print, so a bus with only
-// async writes and no readers stays visibly consumerless — not a warning,
-// just the fact that no out-edge exists. Nested hubs repeat a shared edge
-// once per hub on purpose: the parent hub prints it as "(via child)" and
-// the child hub prints it plainly, so both numbers stay readable.
+// of a hub whose targets are all hidden still print, so a hub that only
+// receives edges stays visibly without out-edges — a fact, not a warning.
+// An edge that reaches a container through a descendant node still prints
+// under that container as "(via inner)"; when the descendant itself is also
+// in this outline as a hub, the outer hub skips that edge and the inner hub
+// carries it plainly, so each edge appears exactly once.
 func (m *Model) writeConvergence(b *strings.Builder, visible []string) {
 	// visible is the tree's own walk order; keep it for hub order. Hidden
 	// children are not hubs: their edges already appear under the visible
-	// hub via "(via inner)".
+	// hub via "(via inner)". Nested hubs dedup by innermost: an edge that
+	// reaches an inner hub is carried there; the outer hub skips it.
 	any := false
+	// innermostHub returns the deepest visible hub that also receives or
+	// sends e; an edge is carried only by that hub.
+	innermostHub := func(e Edge, out bool) string {
+		var best string
+		for _, candidate := range visible {
+			if len(m.FanIn(candidate)) < 2 {
+				continue
+			}
+			if out {
+				if !(m.InSubtree(e.From, candidate) && !m.InSubtree(e.To, candidate)) {
+					continue
+				}
+			} else {
+				if !(m.InSubtree(e.To, candidate) && !m.InSubtree(e.From, candidate)) {
+					continue
+				}
+			}
+			// Deepest wins: the candidate with the longest ancestor chain.
+			if best == "" || len(m.Ancestors(candidate)) > len(m.Ancestors(best)) {
+				best = candidate
+			}
+		}
+		return best
+	}
 	for _, id := range visible {
 		if len(m.FanIn(id)) < 2 {
 			continue
@@ -172,11 +199,17 @@ func (m *Model) writeConvergence(b *strings.Builder, visible []string) {
 		}
 		for _, e := range m.Edges {
 			if m.InSubtree(e.To, id) && !m.InSubtree(e.From, id) {
+				if innermostHub(e, false) != id {
+					continue
+				}
 				add(m.convergenceEdgeLine(e, true, id))
 			}
 		}
 		for _, e := range m.Edges {
 			if m.InSubtree(e.From, id) && !m.InSubtree(e.To, id) {
+				if innermostHub(e, true) != id {
+					continue
+				}
 				add(m.convergenceEdgeLine(e, false, id))
 			}
 		}

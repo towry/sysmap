@@ -1077,25 +1077,45 @@ other -> child : read
 	if strings.Count(out, " : read") != 2 {
 		t.Fatalf("child edge repeated under one hub:\n%s", out)
 	}
+
+	// Both hubs printed: the edge belongs to the innermost one only.
+	deep, err := m.OutlineWithOptions("", 2, OutlineOptions{Convergence: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(deep, "(via child)") {
+		t.Fatalf("nested hubs must not repeat the edge on the outer hub:\n%s", deep)
+	}
+	if strings.Count(deep, " : read") != 2 || !strings.Contains(deep, "[core] child ←2") {
+		t.Fatalf("nested hubs must carry each edge once on the inner hub:\n%s", deep)
+	}
 }
 
-func TestOutlineConvergenceBusWithoutConsumersStaysVisible(t *testing.T) {
-	// A bus that only receives async writes has no out-edges in the
-	// section — the absence itself is the signal; no warning text.
-	m := mustParse(t, `system "Fictional"
+func TestOutlineConvergenceWithoutOutEdgesIsAFactNotAVerdict(t *testing.T) {
+	// A hub with only in-edges prints no out-edge line. That is a fact
+	// about the graph, not a statement about consumers: format 2 can read
+	// over an async edge (access: read), so the view must not claim there
+	// is no consumer.
+	m := mustParse(t, `# sysmap-format: 2
+system "Fictional"
 core bus "Bus"
-biz a "A"
-biz b "B"
-a ~> bus : published
-b ~> bus : published
+  | store: events
+biz writer "Writer"
+biz reader "Reader"
+writer ~> bus : published
+  | access: write
+reader ~> bus : published
+  | access: read
 `)
 	out, err := m.OutlineWithOptions("", 2, OutlineOptions{Convergence: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "[core] bus ←2") || !strings.Contains(out, "<~ a : published") ||
-		strings.Contains(out, "-> ") && strings.Contains(out, "bus") {
-		t.Fatalf("consumerless bus misrendered:\n%s", out)
+	if !strings.Contains(out, "[core] bus ←2") || strings.Contains(out, "-> ") {
+		t.Fatalf("hub with only in-edges must print no out-edge line:\n%s", out)
+	}
+	if strings.Contains(out, "consumer") || strings.Contains(out, "no reader") {
+		t.Fatalf("the view must not judge consumers:\n%s", out)
 	}
 }
 

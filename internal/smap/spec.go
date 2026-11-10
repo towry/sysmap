@@ -183,10 +183,14 @@ reading the outline
   ←N, N >= 2, + their in-edges and (when present) out-edges, in the same
   '<- source : label' / '<~ source : label' / '-> target : label' /
   '~> target : label' form show uses, minus source kind, file:line and
-  |/@ detail. Row count can exceed N: a container and a child feeding the
-  same hub count once in ←N (a container and its child count once) but each
-  edge lists its own source. Read it to spot facts with several
-  sources or several writers; a bus with only '<~' lines has no consumer.
+  '/@ detail. Row count need not equal N: a container and a child feeding the
+  same hub count once in ←N, and an edge carried by a nested hub is listed
+  under that inner hub only. Nested hubs dedup by innermost: when a hub is
+  inside another printed hub, edges reached through it list only under the
+  innermost one. Read it to spot facts with several
+  sources or several writers; a hub with no out-edge line has no out-going
+  neighbours in this view (in format 2 a '~>' edge's read or write role comes
+  from access:, not the arrow).
   'sysmap outline -d N' limits it to the visible nodes at that depth.
   show <id...> reads node(s); show --planned reads all +, ~ and - nodes; show <flow>
   prints a flow's steps with file:line.
