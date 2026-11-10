@@ -1089,6 +1089,64 @@ other -> child : read
 	if strings.Count(deep, " : read") != 2 || !strings.Contains(deep, "[core] child ←2") {
 		t.Fatalf("nested hubs must carry each edge once on the inner hub:\n%s", deep)
 	}
+
+	// Scoped view: asking for the inner hub prints its own edges; the outer
+	// container is not in this outline and must not compete for them.
+	scoped, err := m.OutlineWithOptions("child", 2, OutlineOptions{Convergence: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(scoped, "[core] child ←2") || strings.Contains(scoped, "[core] area") ||
+		strings.Contains(scoped, "(via") {
+		t.Fatalf("scoped outline of the inner hub:\n%s", scoped)
+	}
+
+	// Identical source, arrow and label collapse to one row.
+	dup := mustParse(t, `system "Fictional"
+core hub "Hub"
+biz a "A"
+biz b "B"
+a -> hub : same
+a -> hub : same
+b -> hub : same
+`)
+	rows, err := dup.OutlineWithOptions("", 2, OutlineOptions{Convergence: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(rows, "<- a : same") != 1 || strings.Count(rows, "<- b : same") != 1 {
+		t.Fatalf("identical rows must collapse:\n%s", rows)
+	}
+}
+
+func TestOutlineConvergenceNestedHubKeepsOutEdges(t *testing.T) {
+	// An inner hub's out-edges belong to the inner hub; the outer container
+	// only keeps edges that leave its own subtree.
+	m := mustParse(t, `system "Fictional"
+core area "Area"
+  core child "Child"
+biz a "A"
+biz b "B"
+ext outside "Outside"
+a -> child : record
+b -> child : record
+child -> outside : publish
+`)
+	out, err := m.OutlineWithOptions("", 2, OutlineOptions{Convergence: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inner := out[strings.Index(out, "[core] child ←2"):]
+	if !strings.Contains(inner, "-> outside : publish") {
+		t.Fatalf("inner hub lacks its out-edge:\n%s", out)
+	}
+	outer := out[strings.Index(out, "[core] area ←2"):strings.Index(out, "[core] child ←2")]
+	if strings.Contains(outer, "outside") {
+		t.Fatalf("outer hub must not carry the inner hub's out-edge:\n%s", out)
+	}
+	if strings.Count(out, "-> outside : publish") != 1 {
+		t.Fatalf("out-edge listed more than once:\n%s", out)
+	}
 }
 
 func TestOutlineConvergenceWithoutOutEdgesIsAFactNotAVerdict(t *testing.T) {
