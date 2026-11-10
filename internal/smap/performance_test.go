@@ -37,3 +37,32 @@ func BenchmarkLoadAsyncMap(b *testing.B) {
 		}
 	}
 }
+
+// BenchmarkOutlineConvergence measures the default outline on a hub-heavy map:
+// many stores, each fed by several jobs. The convergence section must resolve
+// each edge's owning hub once, so this stays a benchmark rather than a
+// machine-dependent wall-clock test.
+func BenchmarkOutlineConvergence(b *testing.B) {
+	var src strings.Builder
+	const hubs, feeders = 120, 4
+	for h := 0; h < hubs; h++ {
+		fmt.Fprintf(&src, "core store%d\n", h)
+	}
+	for h := 0; h < hubs; h++ {
+		for f := 0; f < feeders; f++ {
+			fmt.Fprintf(&src, "biz job%d_%d\njob%d_%d -> store%d : read\n", h, f, h, f, h)
+		}
+	}
+	m, diags := Parse(src.String())
+	if HasErrors(diags) {
+		b.Fatalf("parse: %v", diags)
+	}
+	want := hubs * feeders
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		out, err := m.OutlineWithOptions("", 2, OutlineOptions{Convergence: true})
+		if err != nil || !strings.Contains(out, "convergence:") || strings.Count(out, " : read") != want {
+			b.Fatalf("outline: %v, %d rows", err, strings.Count(out, " : read"))
+		}
+	}
+}

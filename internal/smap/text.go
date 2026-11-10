@@ -159,35 +159,49 @@ func (m *Model) writeConvergence(b *strings.Builder, visible []string) {
 	// children are not hubs: their edges already appear under the visible
 	// hub via "(via inner)". Nested hubs dedup by innermost: an edge that
 	// reaches an inner hub is carried there; the outer hub skips it.
-	any := false
-	// innermostHub returns the deepest visible hub that also receives or
-	// sends e; an edge is carried only by that hub.
-	innermostHub := func(e Edge, out bool) string {
-		var best string
-		for _, candidate := range visible {
-			if len(m.FanIn(candidate)) < 2 {
-				continue
-			}
+	// FanIn scans every edge, so compute the hub set once instead of asking
+	// it again for each candidate on each edge.
+	type hub struct {
+		id    string
+		fanIn int
+		depth int
+	}
+	var hubs []hub
+	for _, id := range visible {
+		if fanIn := len(m.FanIn(id)); fanIn >= 2 {
+			hubs = append(hubs, hub{id: id, fanIn: fanIn, depth: len(m.Ancestors(id))})
+		}
+	}
+	// Each edge belongs to the deepest hub that reaches it: hubs on one
+	// ancestor chain have different depths, and a hub off the chain cannot
+	// satisfy the same subtree test. Compute both directions once so the
+	// section costs edges x hubs instead of edges x hubs squared.
+	inOwner := make([]string, len(m.Edges))
+	outOwner := make([]string, len(m.Edges))
+	owner := func(e Edge, out bool) string {
+		best, bestDepth := "", -1
+		for _, h := range hubs {
 			if out {
-				if !(m.InSubtree(e.From, candidate) && !m.InSubtree(e.To, candidate)) {
+				if !(m.InSubtree(e.From, h.id) && !m.InSubtree(e.To, h.id)) {
 					continue
 				}
 			} else {
-				if !(m.InSubtree(e.To, candidate) && !m.InSubtree(e.From, candidate)) {
+				if !(m.InSubtree(e.To, h.id) && !m.InSubtree(e.From, h.id)) {
 					continue
 				}
 			}
-			// Deepest wins: the candidate with the longest ancestor chain.
-			if best == "" || len(m.Ancestors(candidate)) > len(m.Ancestors(best)) {
-				best = candidate
+			if h.depth > bestDepth {
+				best, bestDepth = h.id, h.depth
 			}
 		}
 		return best
 	}
-	for _, id := range visible {
-		if len(m.FanIn(id)) < 2 {
-			continue
-		}
+	for i, e := range m.Edges {
+		inOwner[i], outOwner[i] = owner(e, false), owner(e, true)
+	}
+	any := false
+	for _, h := range hubs {
+		id := h.id
 		n := m.Nodes[id]
 		var inner []string
 		seen := map[string]bool{}
@@ -197,19 +211,13 @@ func (m *Model) writeConvergence(b *strings.Builder, visible []string) {
 				inner = append(inner, line)
 			}
 		}
-		for _, e := range m.Edges {
-			if m.InSubtree(e.To, id) && !m.InSubtree(e.From, id) {
-				if innermostHub(e, false) != id {
-					continue
-				}
+		for i, e := range m.Edges {
+			if inOwner[i] == id {
 				add(m.convergenceEdgeLine(e, true, id))
 			}
 		}
-		for _, e := range m.Edges {
-			if m.InSubtree(e.From, id) && !m.InSubtree(e.To, id) {
-				if innermostHub(e, true) != id {
-					continue
-				}
+		for i, e := range m.Edges {
+			if outOwner[i] == id {
 				add(m.convergenceEdgeLine(e, false, id))
 			}
 		}
@@ -217,7 +225,7 @@ func (m *Model) writeConvergence(b *strings.Builder, visible []string) {
 			b.WriteString("convergence:\n")
 			any = true
 		}
-		fmt.Fprintf(b, "[%s] %s ←%d\n", n.Kind, n.ID, len(m.FanIn(id)))
+		fmt.Fprintf(b, "[%s] %s ←%d\n", n.Kind, n.ID, h.fanIn)
 		for _, line := range inner {
 			b.WriteString(line + "\n")
 		}

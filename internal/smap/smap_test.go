@@ -1111,11 +1111,22 @@ reader ~> bus : published
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "[core] bus ←2") || strings.Contains(out, "-> ") {
+	if !strings.Contains(out, "[core] bus ←2") {
+		t.Fatalf("hub header missing:\n%s", out)
+	}
+	// Both in-edges stay; no out-edge line of either arrow appears.
+	if strings.Count(out, "<~ ") != 2 {
+		t.Fatalf("both async in-edges must print:\n%s", out)
+	}
+	if strings.Contains(out, "-> ") || strings.Contains(out, "~> ") {
 		t.Fatalf("hub with only in-edges must print no out-edge line:\n%s", out)
 	}
 	if strings.Contains(out, "consumer") || strings.Contains(out, "no reader") {
 		t.Fatalf("the view must not judge consumers:\n%s", out)
+	}
+	// The spec carries the same limit: no consumer verdict, access decides.
+	if strings.Contains(Spec, "has no consumer") || !strings.Contains(Spec, "from access:, not the arrow") {
+		t.Fatalf("spec still implies a consumer verdict:\n%s", Spec)
 	}
 }
 
