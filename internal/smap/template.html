@@ -159,16 +159,21 @@ h1{font-size:22px;line-height:1.25;font-weight:700;letter-spacing:-.01em;margin:
 
 /* graph */
 #edges,#pills{position:absolute;left:0;top:0;pointer-events:none;overflow:visible}
-.edge{fill:none;stroke:var(--edge)}
-.edge.hot{stroke:var(--tx)}
+.edge{fill:none;stroke:var(--edge);stroke-linecap:round;transition:opacity .15s}
+.edge.hot{stroke:var(--accent)}
 .edge.plan-new{stroke:var(--new)}
 .edge.plan-del{stroke:var(--del)}
 .edge.plan-mixed{stroke:var(--accent)}
 .edge.unknown{stroke-dasharray:2 5}
-#ar path{fill:var(--edge)}#arh path{fill:var(--tx)}
+#ar path{fill:var(--edge)}
+#arh path,#aro circle{fill:var(--accent)}
+#arh-new path,#aro-new circle{fill:var(--new)}
+#arh-del path,#aro-del circle{fill:var(--del)}
 .pill{fill:var(--bg);stroke:var(--ui3);pointer-events:auto}
+.pill.hot{fill:color-mix(in srgb,var(--accent) 10%,var(--bg));stroke:color-mix(in srgb,var(--accent) 65%,var(--ui3));stroke-width:1.25px}
 .pill.step{fill:var(--tx);stroke:var(--tx)}
 .pilltx{font-size:12px;fill:var(--tx);text-anchor:middle;pointer-events:auto}
+.pilltx.hot{font-weight:550}
 .pilltx.step{fill:var(--bg)}
 .node{--k:var(--ext);position:absolute;display:flex;flex-direction:column;border:1px solid color-mix(in srgb,var(--k) 60%,var(--card));border-radius:8px;
   background:color-mix(in srgb,var(--k) 9%,var(--node));padding:8px 12px 7px;cursor:pointer;overflow:hidden;
@@ -177,7 +182,8 @@ h1{font-size:22px;line-height:1.25;font-weight:700;letter-spacing:-.01em;margin:
 .node.ext{border-style:dashed}
 .node:hover{background:color-mix(in srgb,var(--k) 15%,var(--node))}
 .node.ghost{opacity:.8;border-style:dashed}
-.node.dim,.node.ghost.dim{opacity:.45}
+.node.dim,.node.ghost.dim{opacity:.38}
+.node.peer:not(.sel){border-color:color-mix(in srgb,var(--accent) 55%,var(--k))}
 .node.m-new{outline:2px solid var(--new);outline-offset:2px}
 .node.m-chg{outline:2px solid var(--chg);outline-offset:2px}
 .node.m-del{outline:2px dashed var(--del);outline-offset:2px}
@@ -190,10 +196,17 @@ h1{font-size:22px;line-height:1.25;font-weight:700;letter-spacing:-.01em;margin:
 .node .head{flex:none;display:flex;gap:8px;align-items:flex-start;justify-content:space-between}
 .node .title{font-weight:650;font-size:14px;line-height:1.25;flex:1;min-width:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;text-overflow:ellipsis;word-break:break-word}
 .node .desc{flex:0 1 auto;min-height:0;font-size:12px;line-height:1.32;color:var(--tx2);margin-top:3px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;text-wrap:pretty;word-break:break-word}
-.node .foot{flex:none;margin-top:auto;padding-top:5px;display:flex;gap:8px;align-items:center;white-space:nowrap;overflow:hidden;font-size:12px;line-height:1.2;color:var(--tx2)}
-.node .kind{font-weight:650}
+.node .foot{flex:none;margin-top:auto;padding-top:5px;display:flex;gap:6px;align-items:center;white-space:nowrap;overflow:hidden;font-size:12px;line-height:1.2;color:var(--tx2)}
+.node .kind{font-weight:650;flex:none}
 .node.core .kind{color:var(--core-tx)}.node.biz .kind{color:var(--biz-tx)}
-.node .kids{margin-left:auto;display:inline-flex;gap:4px;align-items:center}
+.node .code,.node .outer{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.node .dep{flex:0 2 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.node .foot > :is(.taskbadge,.diagbadge,.out,.kids):first-of-type{margin-left:auto}
+.node .out,.node .kids{position:relative;flex:none;display:inline-flex;gap:3px;align-items:center}
+.node .out{padding:1px 5px 1px 4px;border-radius:4px;border:1px solid color-mix(in srgb,var(--k) 32%,var(--ui2));background:color-mix(in srgb,var(--bg) 60%,transparent);color:var(--tx2);line-height:14px;transition:color .12s,background-color .12s,border-color .12s,transform .12s}
+.node .out::after,.node .kids::after{content:"";position:absolute;inset:-5px -3px}
+.node .out:hover{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 65%,var(--ui3));background:color-mix(in srgb,var(--accent) 12%,var(--bg))}
+.node .out:active,.node .kids:active{transform:scale(.96)}
 .tag{font-size:12px;font-weight:600;line-height:18px;padding:0 6px;border-radius:4px;white-space:nowrap;flex:none}
 .tag.new{background:var(--new);color:var(--bg)}
 .tag.chg{background:var(--chg);color:var(--bg)}
@@ -272,6 +285,7 @@ h1{font-size:22px;line-height:1.25;font-weight:700;letter-spacing:-.01em;margin:
 <symbol id="i-fit" viewBox="0 0 16 16"><path d="M3 6V3h3M13 6V3h-3M3 10v3h3M13 10v3h-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 <symbol id="i-warn" viewBox="0 0 16 16"><path d="M8 2.5 14 13H2L8 2.5zM8 6.5v3M8 11.3v.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 <symbol id="i-in" viewBox="0 0 16 16"><path d="M4 3.5v5A2.5 2.5 0 0 0 6.5 11H12M9.5 8 12.5 11l-3 3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-out" viewBox="0 0 16 16"><path d="M9.5 3.5h3v3M12.2 3.8 7.5 8.5M6.5 4.5H4.8A1.3 1.3 0 0 0 3.5 5.8v5.4a1.3 1.3 0 0 0 1.3 1.3h5.4a1.3 1.3 0 0 0 1.3-1.3V9.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.25" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="m10.2 10.2 3.3 3.3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
 <symbol id="i-sun" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.75" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.75v1.5M8 12.75v1.5M1.75 8h1.5M12.75 8h1.5M3.6 3.6l1.05 1.05M11.35 11.35l1.05 1.05M3.6 12.4l1.05-1.05M11.35 4.65l1.05-1.05" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
 <symbol id="i-moon" viewBox="0 0 16 16"><path d="M13.25 9.6A5.5 5.5 0 0 1 6.4 2.75a5.5 5.5 0 1 0 6.85 6.85z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></symbol>
@@ -335,7 +349,7 @@ const MESSAGES = {
   hops: ["{n} hops", "{n} 步"], exitView: ["Exit view", "退出这个视图"], outer: ["Outside links", "层外关联"], outerTip: ["Include connected nodes outside this level", "同时画出这一层之外、与它有关联的节点"],
   zoomOut: ["Zoom out", "缩小"], zoomIn: ["Zoom in", "放大"], defaultView: ["Default", "默认"], defaultTip: ["Default size; shrink wide maps (minimum 75%)", "默认大小；图太宽时缩小（不小于 75%）"], fit: ["Fit", "适应"], fitTip: ["Fit the whole map in the window", "把整张图放进窗口"],
   system: ["System", "系统"], systemMap: ["System map", "系统地图"], centre: ["Centre", "中心"], outside: ["Outside", "层外"], top: ["Top level", "顶层"],
-  dependencies: ["{n} dependencies", "{n} 条依赖"], depended: ["{n} dependents", "被 {n} 个依赖"], childrenTip: ["{n} children; click here or double-click to enter", "包含 {n} 个子节点，点这里或双击进入"], emptyLevel: ["No nodes at this level", "这一层还没有节点"], noMatches: ["No matching nodes", "没有匹配的节点"], found: ["{n} nodes found", "找到 {n} 个节点"],
+  dependencies: ["{n} dependencies", "{n} 条依赖"], depended: ["{n} dependents", "被 {n} 个依赖"], childrenTip: ["{n} children; click here or double-click to enter", "包含 {n} 个子节点，点这里或双击进入"], outsideDepTip: ["{out} outside dependencies; click for neighbourhood view", "层外依赖 {out} 个节点，点这里看邻域视图"], outsideInTip: ["Depended on by {inn} outside nodes; click for neighbourhood view", "被层外 {inn} 个节点依赖，点这里看邻域视图"], outsideBothTip: ["Outside links: {out} dependencies, {inn} dependents; click for neighbourhood view", "层外关联：依赖 {out} 个、被依赖 {inn} 个，点这里看邻域视图"], emptyLevel: ["No nodes at this level", "这一层还没有节点"], noMatches: ["No matching nodes", "没有匹配的节点"], found: ["{n} nodes found", "找到 {n} 个节点"],
   hoodView: ["Neighbourhood view", "邻域视图"], joinView: ["Multi-source join view", "多源汇合链路视图"], flowView: ["Flow view", "流程视图"], impactView: ["Impact view", "影响视图"],
   hoodTitle: ["{title}: within {n} hops", "「{title}」周围 {n} 步"], joinTitle: ["{title}: source writes and joins", "「{title}」的多源数据写入与汇合链路"], impactTitle: ["Impact of {title}", "「{title}」的影响范围"], allImpact: ["Impact of all planned changes", "全部计划改动的影响范围"],
   transportHelp: ["Solid → sync; dashed ~> async; ? unresolved transport. Boxes group subsystems.", "实线 → 同步，虚线 ~> 异步，? 传输方式未确定；外框为子系统容器。"], impactHelp: ["Actual evidence edges; boxes group areas. + added, − removed, = unchanged.", "按实际证据连线；外框为所属区域。+ 新增，− 移除，= 未改动。"],
@@ -735,28 +749,43 @@ function renderMap() {
   svg.setAttribute("width", cvs.style.width); svg.setAttribute("height", cvs.style.height);
   pillsSvg.setAttribute("width", cvs.style.width); pillsSvg.setAttribute("height", cvs.style.height);
 
-  let paths = '<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z"/></marker><marker id="arh" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z"/></marker></defs>';
+  let paths = '<defs>'
+    + '<marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z"/></marker>'
+    + '<marker id="arh" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z"/></marker>'
+    + '<marker id="arh-new" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z"/></marker>'
+    + '<marker id="arh-del" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z"/></marker>'
+    + '<marker id="aro" viewBox="0 0 8 8" refX="4" refY="4" markerUnits="userSpaceOnUse" markerWidth="7" markerHeight="7"><circle cx="4" cy="4" r="2.4"/></marker>'
+    + '<marker id="aro-new" viewBox="0 0 8 8" refX="4" refY="4" markerUnits="userSpaceOnUse" markerWidth="7" markerHeight="7"><circle cx="4" cy="4" r="2.4"/></marker>'
+    + '<marker id="aro-del" viewBox="0 0 8 8" refX="4" refY="4" markerUnits="userSpaceOnUse" markerWidth="7" markerHeight="7"><circle cx="4" cy="4" r="2.4"/></marker>'
+    + '</defs>';
   // Labels sit on their own line; when two edges meet at one node their midpoints collide,
   // so each label tries other places along the line and takes the first one that is free.
-  let pills = ""; // rendered in #pills above #nodes so node cards never obscure labels
+  let bgPaths = "", fgPaths = "", pills = ""; // rendered in #pills above #nodes so node cards never obscure labels
   const taken = v.ids.map((id) => ({x: pos.get(id).x, y: pos.get(id).y, w: W, h: H, g: 8}))
     .concat(boxes.map((b) => ({x: b.x, y: b.y, w: Math.min(b.w, textW(areaTitle(b.id)) + 28), h: 28, g: 6})));
-  for (const e of v.edges) {
+  const isHot = (e) => sel ? (e.a === sel || e.b === sel) : Boolean(flowHot.get(e.a + "\u0000" + e.b));
+  const orderedEdges = [...v.edges].sort((x, y) => Number(isHot(y)) - Number(isHot(x)));
+  for (const e of orderedEdges) {
     const pts = points.get(e.a + "\u0000" + e.b);
     const r = route(pts);
     const steps = flowHot.get(e.a + "\u0000" + e.b);
-    const hot = steps || special() || (sel && (e.a === sel || e.b === sel));
-    const faded = (state.flow && !steps) || (!state.flow && sel && !hot);
-    const w = (1.5 + Math.log2(e.count) * 0.8) * (hot ? 1.4 : 1);
+    const hot = isHot(e);
+    const faded = sel ? !hot : Boolean(state.flow && !steps);
+    const w = (1.5 + Math.log2(e.count) * 0.8) * (hot ? 1.45 : 1);
     const plan = viewer.edgePlan(e), transport = viewer.edgeTransport(e);
-    paths += `<path class="edge${hot ? " hot" : ""}${plan.cls ? " plan-" + plan.cls : ""}${e.unknown ? " unknown" : ""}" d="${r.d}" stroke-width="${w}" ${transport.dash ? `stroke-dasharray="${transport.dash}"` : ""} opacity="${faded ? 0.22 : 1}" marker-end="url(#${hot ? "arh" : "ar"})"/>`;
+    const mTone = plan.cls === "new" ? "-new" : plan.cls === "del" ? "-del" : "";
+    const mStart = hot ? ` marker-start="url(#aro${mTone})"` : "";
+    const mEnd = ` marker-end="url(#${hot ? "arh" + mTone : "ar"})"`;
+    const pEl = `<path class="edge${hot ? " hot" : ""}${plan.cls ? " plan-" + plan.cls : ""}${e.unknown ? " unknown" : ""}" d="${r.d}" stroke-width="${w}" ${transport.dash ? `stroke-dasharray="${transport.dash}"` : ""} opacity="${faded ? 0.15 : 1}"${mStart}${mEnd}/>`;
+    if (hot) fgPaths += pEl; else bgPaths += pEl;
+    if (faded) continue;
     let text = "";
     if (steps) text = (e.labels[0] ? steps.join(",") + ": " + e.labels[0] : steps.join(","));
     else if (hot) text = e.count > 1 ? t("dependencies", {n: e.count}) : (e.labels[0] || "");
     else if (e.count > 1 && !sel && !state.flow) text = String(e.count);
     text = [plan.label, transport.label, text].filter(Boolean).join(" · ");
     if (text) {
-      const shown = fitLabel(text, plan.label ? 220 : 140), cls = steps ? " step" : "", pw = textW(shown) + 14;
+      const shown = fitLabel(text, plan.label ? 220 : 140), cls = steps ? " step" : hot ? " hot" : "", pw = textW(shown) + 14;
       let at = r.mid, fewest = Infinity;
       // Along the line first; when the line is shorter than the labels, step just above or below it.
       for (const [t, dy] of [
@@ -773,9 +802,25 @@ function renderMap() {
       pills += `<g><title>${esc(text)}</title><rect class="pill${cls}" x="${at.x - pw / 2}" y="${at.y - 10}" width="${pw}" height="20" rx="10"/><text class="pilltx${cls}" x="${at.x}" y="${at.y + 4}">${esc(shown)}</text></g>`;
     }
   }
-  svg.innerHTML = paths;
+  svg.innerHTML = paths + bgPaths + fgPaths;
   pillsSvg.innerHTML = pills;
 
+  const outLinks = (id) => {
+    if (!state.scope || special() || showOuter || v.ghost.has(id)) return null;
+    const out = new Set(), inn = new Set();
+    for (const e of D.edges) {
+      if (inSub(e.from, id) && !inSub(e.to, state.scope)) out.add(e.to);
+      else if (inSub(e.to, id) && !inSub(e.from, state.scope)) inn.add(e.from);
+    }
+    const total = new Set([...out, ...inn]).size;
+    if (!total) return null;
+    const tip = out.size && inn.size
+      ? t("outsideBothTip", {out: out.size, inn: inn.size})
+      : out.size
+        ? t("outsideDepTip", {out: out.size})
+        : t("outsideInTip", {inn: inn.size});
+    return {total, tip};
+  };
   let html = "";
   const rank = new Map([...v.ids].sort((a, b) => pos.get(a).x + pos.get(a).y - (pos.get(b).x + pos.get(b).y)).map((id, i) => [id, i]));
   const anim = enterAnim; enterAnim = null;
@@ -785,16 +830,20 @@ function renderMap() {
     if (anim) cls.push("enter");
     if (n.mark) cls.push("m-" + viewer.nodePlan(n.mark).cls);
     if (v.ghost.has(id)) cls.push("ghost");
+    const isPeer = Boolean(sel && id !== sel && v.edges.some((e) => (e.a === sel && e.b === id) || (e.b === sel && e.a === id)));
     if (id === sel) cls.push("sel");
+    if (isPeer) cls.push("peer");
     if (state.hood === id) cls.push("centre");
-    if ((state.flow && !hotNodes.has(id)) || (!state.flow && !special() && sel && id !== sel && !v.edges.some((e) => (e.a === sel && e.b === id) || (e.b === sel && e.a === id)))) cls.push("dim");
+    if (sel ? (id !== sel && !isPeer) : (state.flow && !hotNodes.has(id))) cls.push("dim");
     const centre = state.hood === id ? `<span class="tag centre">${t("centre")}</span>` : "";
     const tag = centre + (n.mark ? planTag(n.mark) : (affected.has(id) ? `<span class="tag hit" title="${esc(causeText(id))}">${t(wired.has(id) ? "mustChange" : "inspect")}</span>` : ""));
     const dep = n.kind === "core" && n.fanin ? `<span class="dep">${t("depended", {n: n.fanin})}</span>` : "";
-    const codeTag = hasCodeId(id) ? "" : `<span>· ${esc(shortId(id))}</span>`;
-    const outer = v.ghost.has(id) ? `<span>· ${t("outside")}</span>` : special() && !boxes.length && par(id) ? `<span>· ${esc(byId.get(par(id)).title)}</span>` : "";
+    const codeTag = hasCodeId(id) ? "" : `<span class="code">· ${esc(shortId(id))}</span>`;
+    const outer = v.ghost.has(id) ? `<span class="outer">· ${t("outside")}</span>` : special() && !boxes.length && par(id) ? `<span class="outer">· ${esc(byId.get(par(id)).title)}</span>` : "";
+    const ol = outLinks(id);
+    const outBadge = ol ? `<span class="out" title="${esc(ol.tip)}" data-hood="${esc(id)}">${ic("out", 12)} ${ol.total}</span>` : "";
     const kids = n.children.length ? `<span class="kids" title="${t("childrenTip", {n: n.children.length})}" data-kids>${ic("in")} ${n.children.length}</span>` : "";
-    html += `<div class="${cls.join(" ")}" tabindex="0" role="button" data-id="${esc(id)}" style="left:${p.x}px;top:${p.y}px;width:${W}px;height:${H}px${anim ? `;--i:${Math.min(rank.get(id), 10)};--from:${anim.from}` : ""}" title="${esc(n.title)} (${esc(n.id)})"><div class="head"><span class="title" title="${esc(n.title)}">${esc(n.title)}</span>${tag}</div><div class="desc" title="${esc(n.desc)}">${esc(n.desc)}</div><div class="foot"><span class="kind">${KIND[n.kind]}</span>${codeTag}${outer}${dep}__TASK_BADGE____DIAG_BADGE__${kids}</div></div>`;
+    html += `<div class="${cls.join(" ")}" tabindex="0" role="button" data-id="${esc(id)}" style="left:${p.x}px;top:${p.y}px;width:${W}px;height:${H}px${anim ? `;--i:${Math.min(rank.get(id), 10)};--from:${anim.from}` : ""}" title="${esc(n.title)} (${esc(n.id)})"><div class="head"><span class="title" title="${esc(n.title)}">${esc(n.title)}</span>${tag}</div><div class="desc" title="${esc(n.desc)}">${esc(n.desc)}</div><div class="foot"><span class="kind">${KIND[n.kind]}</span>${codeTag}${outer}${dep}__TASK_BADGE____DIAG_BADGE__${outBadge}${kids}</div></div>`;
   }
   const edgesEl = $("edges"), pillsEl = $("pills"), areasEl = $("areas");
   edgesEl.classList.remove("leaving", "enter"); pillsEl.classList.remove("leaving", "enter"); areasEl.classList.remove("leaving", "enter");
