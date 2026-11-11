@@ -218,17 +218,19 @@ test('language selection, complete catalogs and interpolation preserve model str
 
 // Exercise the actual detail/head/sidebar renderers without a browser or a parallel renderer.
 // These element sinks only capture generated strings; layout/DOM interaction needs browser checks.
-function renderRuntime() {
+function renderRuntime(extra = {}) {
   const elements = new Map();
   const get = (id) => {
-    if (!elements.has(id)) elements.set(id, {innerHTML: '', textContent: '', hidden: false, attrs: {},
+    if (!elements.has(id)) elements.set(id, {innerHTML: '', textContent: '', hidden: false, attrs: {}, style: {setProperty() {}}, clientWidth: 960, clientHeight: 640,
+      getBoundingClientRect: () => ({width: 0, height: 0}),
       classList: {contains: () => false, toggle() {}, add() {}, remove() {}},
       setAttribute(key, value) { this.attrs[key] = value; }, querySelectorAll: () => [], querySelector: () => null});
     return elements.get(id);
   };
-  const r = runtime('en', {innerWidth: 1200, document: {getElementById: get, querySelectorAll: () => [], body: {dataset: {}}, documentElement: {dataset: {}}}});
+  const r = runtime('en', {innerWidth: 1200, document: {getElementById: get, querySelectorAll: () => [], body: {dataset: {}}, documentElement: {dataset: {}}}, ...extra});
   const main = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].at(-1)[1];
   vm.runInContext(main.slice(0, main.indexOf('// Moving to another level or flow')), r.context);
+  vm.runInContext('let enterAnim = null; pz = {zoom() {}, pan() {}, getScale: () => 1, getPan: () => ({x: 0, y: 0})}', r.context);
   vm.runInContext(main.slice(main.indexOf('function searchChrome()'), main.indexOf('document.addEventListener("click"')), r.context);
   return {...r, get, load(data, state) { r.context.input = data; r.context.selection = {scope: '', sel: '', flow: '', hood: '', impact: '', hops: 2, ...state}; vm.runInContext('state = selection; setData(input)', r.context); }};
 }
@@ -338,3 +340,60 @@ test('chrome rerender switches html lang, controls, banners and search labels to
   assert.equal(r.context.document.documentElement.lang, 'en');
   assert.equal(r.get('theme').title, 'Switch to dark');
 });
+
+test('scoped cards show outside link badge and active selection isolates connected edges and peers', () => {
+  const dagreStub = {graphlib: {Graph: class {
+    setGraph() {}
+    setDefaultEdgeLabel() {}
+    setNode(id, v) { (this._n ||= new Map()).set(id, {x: 100, y: 100, width: v.width || 244, height: v.height || 118}); }
+    setEdge(a, b) { (this._e ||= new Map()).set(a + '\u0000' + b, {points: [{x: 0, y: 0}, {x: 50, y: 50}, {x: 100, y: 100}]}); }
+    setParent() {}
+    node(id) { return this._n.get(id) || {x: 0, y: 0, width: 200, height: 100}; }
+    edge(a, b) { return this._e.get(a + '\u0000' + b); }
+    graph() { return {width: 600, height: 400}; }
+  }}, layout() {}};
+  const r = renderRuntime({dagre: dagreStub});
+  const nodes = [
+    node('area', {children: ['worker', 'hub', 'isolated']}),
+    node('worker', {parent: 'area', title: 'Daily worker'}),
+    node('hub', {parent: 'area', kind: 'core', title: 'Hub'}),
+    node('isolated', {parent: 'area', title: 'Isolated'}),
+    node('ext_a', {title: 'Outside store A'}),
+    node('ext_b', {title: 'Outside store B'}),
+    node('ext_caller', {title: 'Outside caller'})
+  ];
+  const edges = [
+    edge('worker', 'ext_a', false, {label: 'read batch'}),
+    edge('worker', 'ext_b', false, {label: 'read bars'}),
+    edge('hub', 'ext_a', false, {label: 'sync'}),
+    edge('ext_caller', 'hub', false, {label: 'query'}),
+    edge('isolated', 'hub', false, {label: 'local call'})
+  ];
+  const data = model(nodes, edges);
+
+  // Scoped view without outer links: worker has 2 outgoing outside deps, hub has 1 out + 1 in, isolated has 0 outside links.
+  r.load(data, {scope: 'area'});
+  vm.runInContext('renderMap()', r.context);
+  const scopedNodes = r.get('nodes').innerHTML;
+  assert.match(scopedNodes, /data-hood="worker">[\s\S]*?2<\/span>/);
+  assert.match(scopedNodes, /2 outside dependencies; click for neighbourhood view/);
+  assert.match(scopedNodes, /data-hood="hub">[\s\S]*?2<\/span>/);
+  assert.match(scopedNodes, /Outside links: 1 dependencies, 1 dependents; click for neighbourhood view/);
+  assert.doesNotMatch(scopedNodes, /data-hood="isolated"/);
+
+  // Neighbourhood view with centre selected: only edges touching worker are hot/labelled; unrelated edges fade and stay behind hot edges.
+  r.load(data, {hood: 'worker', sel: 'worker', hops: 2});
+  vm.runInContext('renderMap()', r.context);
+  const edgesSvg = r.get('edges').innerHTML;
+  const pillsSvg = r.get('pills').innerHTML;
+  const hoodNodes = r.get('nodes').innerHTML;
+  assert.match(edgesSvg, /class="edge hot"[^>]*opacity="1" marker-start="url\(#aro\)" marker-end="url\(#arh\)"/);
+  assert.match(edgesSvg, /class="edge"[^>]*opacity="0\.15" marker-end="url\(#ar\)"/);
+  assert.ok(edgesSvg.lastIndexOf('opacity="0.15"') < edgesSvg.indexOf('class="edge hot"'), 'hot edges must be drawn on top of faded edges');
+  assert.match(pillsSvg, /read batch/);
+  assert.doesNotMatch(pillsSvg, /sync/, 'unrelated edge labels must not render while a card is selected');
+  assert.match(hoodNodes, /class="node biz sel centre"[^>]*data-id="worker"/);
+  assert.match(hoodNodes, /class="node biz peer"[^>]*data-id="ext_a"/);
+  assert.match(hoodNodes, /class="node core dim"[^>]*data-id="hub"/);
+});
+
