@@ -11,3 +11,10 @@
 
 - Run `go test -count=1 ./...` and `go vet ./...` before committing changes.
 - When modifying `internal/smap/template.html`, update the baseline length and SHA256 in `internal/smap/tasks_test.go` (`TestViewerWithoutTasksKeepsTheExactBaseline`).
+
+## CLI Distribution
+
+- `https://github.com/towry/sysmap-cli` is the public build and distribution repository.
+- Its workflow checks out this repository's `main`, builds the CLI, and publishes the public `latest` Release.
+- Keep source code and private repository configuration here; do not add release credentials or generated public-release assets to this repository.
+- `.agents/setup` configures Go only; install the CLI from the public Release when needed.

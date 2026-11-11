@@ -25,6 +25,8 @@ archives:
     formats:
       - tar.gz
     wrap_in_directory: false
+    files:
+      - none*
 
 checksum:
   name_template: checksums.txt
