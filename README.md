@@ -55,14 +55,13 @@ Agents follow a workflow shipped with the binary: `sysmap guide` prints it, and 
 
 ## Install
 
-From the private GitHub Release (Linux or macOS, `amd64` or `arm64`), into `~/.local/bin`. Install the GitHub CLI (`gh`) first, then enter a fine-grained PAT with `Contents: read` access when prompted:
+From the public GitHub Release (Linux or macOS, `amd64` or `arm64`), into `~/.local/bin`:
 
 ```
-read -r -s GH_DOWNLOAD_PAT; export GH_DOWNLOAD_PAT
-GH_TOKEN="$GH_DOWNLOAD_PAT" gh api -H 'Accept: application/vnd.github.raw+json' 'repos/towry/sysmap/contents/install.sh?ref=main' | bash
+curl -fsSL https://github.com/towry/sysmap-cli/releases/latest/download/install.sh | bash
 ```
 
-`GH_DOWNLOAD_PAT` must be a token that can read this private repository. Set `PREFIX` or `SYSMAP_BIN_DIR` to install elsewhere and `SYSMAP_VERSION=v0.1.0` to pin a version. The script checks the download against the release's `checksums.txt`.
+Set `PREFIX` or `SYSMAP_BIN_DIR` to install elsewhere. The script checks the download against the release's `checksums.txt`.
 
 Or build from source:
 
@@ -85,12 +84,4 @@ In the page: drag the background to pan, pinch or hold Ctrl/Cmd and scroll to zo
 
 ## Release
 
-1. Merge the commit you want onto `main`.
-2. Tag it and push the tag:
-
-```
-git tag v0.1.0
-git push origin v0.1.0
-```
-
-GitHub Actions (`.github/workflows/release.yml`) then builds `sysmap` for Linux and macOS (`amd64` and `arm64`) with GoReleaser and publishes a GitHub Release with the archives and `checksums.txt`, which `install.sh` downloads. Pushes to `main` and pull requests run `.github/workflows/ci.yml` (vet, test and build on Linux and macOS).
+The public repository [`towry/sysmap-cli`](https://github.com/towry/sysmap-cli) builds the latest `main` from this repository and publishes the archives, `checksums.txt`, and `install.sh`. This repository's CI (`.github/workflows/ci.yml`) runs on pushes to `main` and pull requests.
