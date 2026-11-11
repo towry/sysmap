@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Install sysmap from GitHub Releases into ~/.local/bin by default.
+# Install sysmap from a private GitHub Release into ~/.local/bin by default.
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/towry/sysmap/main/install.sh | bash
+#   read -r -s GH_DOWNLOAD_PAT; export GH_DOWNLOAD_PAT
+#   GH_TOKEN="$GH_DOWNLOAD_PAT" gh api -H 'Accept: application/vnd.github.raw+json' 'repos/towry/sysmap/contents/install.sh?ref=main' | bash
 #   SYSMAP_VERSION=v1.0.0 bash install.sh
 #   PREFIX=/usr/local bash install.sh
 set -euo pipefail
@@ -37,15 +38,9 @@ arch_name() {
 	esac
 }
 
-download() {
-	local url="$1"
-	local dest="$2"
-	if ! curl -fsSL --retry 3 --retry-delay 1 -o "${dest}" "${url}"; then
-		die "failed to download ${url}"
-	fi
-}
+[[ -n "${GH_DOWNLOAD_PAT:-}" ]] || die "need GH_DOWNLOAD_PAT"
 
-need curl
+need gh
 need tar
 need mktemp
 need uname
@@ -63,17 +58,15 @@ if [[ "${VERSION}" != "latest" ]]; then
 fi
 
 ARCHIVE="${BINARY_NAME}_${OS}_${ARCH}.tar.gz"
-if [[ "${VERSION}" == "latest" ]]; then
-	BASE="https://github.com/${REPO}/releases/latest/download"
-else
-	BASE="https://github.com/${REPO}/releases/download/${VERSION}"
-fi
 TMP="$(mktemp -d)"
 trap 'rm -rf "${TMP}"' EXIT
 
 echo "installing ${BINARY_NAME} ${VERSION} (${OS}/${ARCH}) to ${BIN_DIR}"
-download "${BASE}/${ARCHIVE}" "${TMP}/${ARCHIVE}"
-download "${BASE}/checksums.txt" "${TMP}/checksums.txt"
+if [[ "${VERSION}" == "latest" ]]; then
+	GH_TOKEN="${GH_DOWNLOAD_PAT}" GH_DEBUG= DEBUG= gh release download --repo "${REPO}" --dir "${TMP}" --pattern "${ARCHIVE}" --pattern checksums.txt
+else
+	GH_TOKEN="${GH_DOWNLOAD_PAT}" GH_DEBUG= DEBUG= gh release download "${VERSION}" --repo "${REPO}" --dir "${TMP}" --pattern "${ARCHIVE}" --pattern checksums.txt
+fi
 
 if command -v sha256sum >/dev/null 2>&1; then
 	(cd "${TMP}" && sha256sum -c --ignore-missing checksums.txt)

@@ -55,13 +55,14 @@ Agents follow a workflow shipped with the binary: `sysmap guide` prints it, and 
 
 ## Install
 
-From a GitHub Release (Linux or macOS, `amd64` or `arm64`), into `~/.local/bin`:
+From the private GitHub Release (Linux or macOS, `amd64` or `arm64`), into `~/.local/bin`. Install the GitHub CLI (`gh`) first, then enter a fine-grained PAT with `Contents: read` access when prompted:
 
 ```
-curl -fsSL https://raw.githubusercontent.com/towry/sysmap/main/install.sh | bash
+read -r -s GH_DOWNLOAD_PAT; export GH_DOWNLOAD_PAT
+GH_TOKEN="$GH_DOWNLOAD_PAT" gh api -H 'Accept: application/vnd.github.raw+json' 'repos/towry/sysmap/contents/install.sh?ref=main' | bash
 ```
 
-Set `PREFIX` or `SYSMAP_BIN_DIR` to install elsewhere and `SYSMAP_VERSION=v0.1.0` to pin a version. The script checks the download against the release's `checksums.txt`.
+`GH_DOWNLOAD_PAT` must be a token that can read this private repository. Set `PREFIX` or `SYSMAP_BIN_DIR` to install elsewhere and `SYSMAP_VERSION=v0.1.0` to pin a version. The script checks the download against the release's `checksums.txt`.
 
 Or build from source:
 
