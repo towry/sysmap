@@ -1,6 +1,12 @@
 package smap
 
-// Spec is printed by `sysmap spec`, so an agent never has to guess the format.
+import (
+	"fmt"
+	"strings"
+)
+
+// Spec is what `sysmap spec --full` prints; SpecIndex and SpecSectionBody serve
+// the sectioned form, so an agent never has to guess the format.
 const Spec = `sysmap file format (*.smap): plain text, 2-space indent, # starts a comment.
 
 # sysmap-format: 2
@@ -290,6 +296,10 @@ command notes
   'sysmap find <query>' with no match prints a notice to stderr, exits 0 and writes
   nothing to stdout. 'show' and 'outline' suggest the closest ids for an unknown id.
   'sysmap impact <id...> [file]' is the what-if form: it marks nodes ~ in memory only.
+  Human-readable output stops at 1000 characters and prints a notice; add --full to
+  print all, or narrow the query. A selected 'sysmap spec <section>' prints whole;
+  check --refs prints its resolved refs first. --json output is never truncated, and
+  running 'sysmap spec' with no section lists these names.
 
 viewer deep links (URL hash on sysmap serve / build page)
   #n=<id>        open <id>'s parent level, highlight <id> on the canvas, and show its detail rail
@@ -299,3 +309,119 @@ viewer deep links (URL hash on sysmap serve / build page)
   #d=<id>[&di=N] open the Mermaid diagram attached to <id> (0-based index di when several exist)
   #s=<id>        open container <id>'s level
 `
+
+// SpecIndex is what `sysmap spec` prints without a section: the section names
+// keep the full format out of an agent's context until one is actually needed.
+const SpecIndex = `sysmap spec: the .smap file format, printed in sections.
+
+  example   version   kinds     structure  marks     metadata
+  keywords  stores    mount     refs       diagrams  tasks
+  flows     outline   planning  accept     cycles
+  caveats   gateways
+  checks    command   links
+
+sysmap spec <section>   print one section (a prefix is enough)
+sysmap spec --full      print the whole format
+`
+
+// SpecSection is one named part of Spec. Body keeps the original heading so a
+// section reads like the full document.
+type SpecSection struct {
+	Name string
+	Body string
+}
+
+var specSectionTitles = []struct{ name, title string }{
+	{"version", "version declarations"},
+	{"kinds", "kinds"},
+	{"structure", "structure"},
+	{"marks", "marks on nodes and edges"},
+	{"metadata", "metadata lines: | detail and @ refs"},
+	{"keywords", "reserved detail keywords (lowercase, no space before ':')"},
+	{"stores", "stores and data access (format 2)"},
+	{"mount", "multi-file maps: mount a whole subsystem"},
+	{"refs", "@ refs"},
+	{"diagrams", "diagrams"},
+	{"tasks", "tasks file (--tasks)"},
+	{"flows", "flows"},
+	{"outline", "reading the outline"},
+	{"planning", "planning a change (impact shows up in the page and in 'sysmap impact')"},
+	{"accept", "accepting a change"},
+	{"cycles", "deliberate dependency cycles"},
+	{"caveats", "hedged claims (caveats)"},
+	{"gateways", "gateways and mirrors"},
+	{"checks", "rules checked by 'sysmap check'"},
+	{"command", "command notes"},
+	{"links", "viewer deep links (URL hash on sysmap serve / build page)"},
+}
+
+// SpecSections splits Spec into the worked example at the top and one body per
+// heading. A heading that is missing is left out rather than guessed;
+// TestSpecSectionsCoverTheWholeSpec catches that.
+func SpecSections() []SpecSection {
+	starts := make([]int, len(specSectionTitles))
+	first := len(Spec)
+	for i, section := range specSectionTitles {
+		if at := strings.Index(Spec, "\n"+section.title+"\n"); at >= 0 {
+			starts[i] = at + 1
+			if starts[i] < first {
+				first = starts[i]
+			}
+		}
+	}
+	var sections []SpecSection
+	if first > 0 {
+		sections = append(sections, SpecSection{
+			Name: "example",
+			Body: strings.TrimRight(Spec[:first], "\n") + "\n",
+		})
+	}
+	for i, section := range specSectionTitles {
+		if starts[i] == 0 {
+			continue
+		}
+		end := len(Spec)
+		for j := i + 1; j < len(starts); j++ {
+			if starts[j] > starts[i] {
+				end = starts[j]
+				break
+			}
+		}
+		sections = append(sections, SpecSection{
+			Name: section.name,
+			Body: strings.TrimRight(Spec[starts[i]:end], "\n") + "\n",
+		})
+	}
+	return sections
+}
+
+// SpecSectionBody returns the section whose name matches or starts with name.
+// An exact name wins; an ambiguous prefix lists the candidates.
+func SpecSectionBody(name string) (string, error) {
+	query := strings.ToLower(strings.TrimSpace(name))
+	sections := SpecSections()
+	var names []string
+	var matches []SpecSection
+	for _, section := range sections {
+		names = append(names, section.Name)
+		lower := strings.ToLower(section.Name)
+		if lower == query {
+			return section.Body, nil
+		}
+		if query != "" && strings.HasPrefix(lower, query) {
+			matches = append(matches, section)
+		}
+	}
+	switch len(matches) {
+	case 1:
+		return matches[0].Body, nil
+	case 0:
+		return "", fmt.Errorf("unknown spec section %q; sections: %s", name, strings.Join(names, ", "))
+	default:
+		var found []string
+		for _, match := range matches {
+			found = append(found, match.Name)
+		}
+		return "", fmt.Errorf("ambiguous spec section %q: %s", name, strings.Join(found, ", "))
+	}
+}

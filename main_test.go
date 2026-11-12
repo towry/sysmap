@@ -2,11 +2,13 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/towry/sysmap/internal/smap"
 )
@@ -606,5 +608,189 @@ func TestREADMECommandBlockMatchesUsage(t *testing.T) {
 	if len(block) == 0 || strings.Join(block, "\n") != strings.Join(want, "\n") {
 		t.Errorf("README command block drifted from the usage constant;\nusage:\n%s\nREADME:\n%s",
 			strings.Join(want, "\n"), strings.Join(block, "\n"))
+	}
+}
+
+func TestCommandHelpListsOnlyItsOwnFlags(t *testing.T) {
+	for _, cmd := range []string{"outline", "show", "find", "check", "impact", "accept", "build", "serve", "json", "spec", "guide", "version"} {
+		code, out, stderr := captureRun(t, cmd, "-h")
+		if code != 0 || out == "" || stderr != "" {
+			t.Fatalf("%s -h = exit %d, stdout %q, stderr %q", cmd, code, out, stderr)
+		}
+	}
+	code, out, stderr := captureRun(t, "outline", "-h")
+	if code != 0 || stderr != "" || !strings.Contains(out, "-d int") || !strings.Contains(out, "-no-convergence") || !strings.Contains(out, "-full") {
+		t.Fatalf("outline help = exit %d, stdout %q, stderr %q", code, out, stderr)
+	}
+	if strings.Contains(out, "-addr") || strings.Contains(out, "-caveats") || strings.Contains(out, "-strict") {
+		t.Fatalf("outline help lists flags of other commands:\n%s", out)
+	}
+	code, out, _ = captureRun(t, "check", "-h")
+	for _, want := range []string{"-refs", "-touched", "-tasks", "-json", "-strict", "-coverage", "-full"} {
+		if code != 0 || !strings.Contains(out, want) {
+			t.Fatalf("check help lacks %s: %q", want, out)
+		}
+	}
+	if strings.Contains(out, "-addr") || strings.Contains(out, "-caveats") {
+		t.Fatalf("check help lists flags of other commands:\n%s", out)
+	}
+	if code, out, _ := captureRun(t, "accept", "-h"); code != 0 || !strings.Contains(out, "(none)") {
+		t.Fatalf("accept help = exit %d, stdout %q", code, out)
+	}
+	if code, _, stderr := captureRun(t, "outline", "-json"); code == 0 || !strings.Contains(stderr, "--json is only supported by check, impact") {
+		t.Fatalf("disallowed flag = exit %d, stderr %q", code, stderr)
+	}
+	if code, out, stderr := captureRun(t, "-help"); code != 0 || !strings.Contains(out, "sysmap outline") || stderr != "" {
+		t.Fatalf("global -help = exit %d, stdout %q, stderr %q", code, out, stderr)
+	}
+	if code, _, stderr := captureRun(t, "build", "--full"); code == 0 || !strings.Contains(stderr, "outline, show, find, check, impact, spec, guide") {
+		t.Fatalf("--full command list = exit %d, stderr %q", code, stderr)
+	}
+}
+
+func TestCheckRefsCapsAfterTheRefs(t *testing.T) {
+	dir := t.TempDir()
+	codePath := filepath.Join(dir, "code.txt")
+	mapPath := filepath.Join(dir, "refs.smap")
+	var code, source strings.Builder
+	source.WriteString("# sysmap-format: 2\n")
+	for i := 0; i < 40; i++ {
+		fmt.Fprintf(&code, "Token%02d\n", i)
+		fmt.Fprintf(&source, "biz n%02d\n  @ code.txt#Token%02d\n", i, i)
+	}
+	for path, body := range map[string]string{codePath: code.String(), mapPath: source.String()} {
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	codeVal, out, stderr := captureRun(t, "check", "--refs", mapPath)
+	if codeVal != 0 || stderr != "" || !strings.Contains(out, "output truncated") || !strings.HasPrefix(out, mapPath+":3:") {
+		t.Fatalf("check --refs = exit %d, stderr %q:\n%s", codeVal, stderr, out)
+	}
+	codeVal, full, _ := captureRun(t, "check", "--refs", "--full", mapPath)
+	if codeVal != 0 || strings.Contains(full, "output truncated") || strings.Count(full, " resolved to ") != 40 || !strings.Contains(full, "ok: 40 nodes") {
+		t.Fatalf("check --refs --full = exit %d, %d refs:\n%s", codeVal, strings.Count(full, " resolved to "), full)
+	}
+	codeVal, raw, _ := captureRun(t, "check", "--refs", "--json", mapPath)
+	var report struct {
+		ResolvedRefs []smap.ResolvedRef `json:"resolvedRefs"`
+	}
+	if codeVal != 0 || json.Unmarshal([]byte(raw), &report) != nil || len(report.ResolvedRefs) != 40 || strings.Contains(raw, "output truncated") {
+		t.Fatalf("check --refs --json = exit %d, %d refs", codeVal, len(report.ResolvedRefs))
+	}
+}
+
+func TestSpecPrintsSections(t *testing.T) {
+	code, out, stderr := captureRun(t, "spec")
+	if code != 0 || stderr != "" || len([]rune(out)) > outputLimit || !strings.Contains(out, "sysmap spec <section>") {
+		t.Fatalf("spec index = exit %d, %d runes, stderr %q:\n%s", code, len([]rune(out)), stderr, out)
+	}
+	for _, name := range []string{"example", "version", "stores", "checks", "links"} {
+		if !strings.Contains(out, name) {
+			t.Fatalf("spec index lacks %q:\n%s", name, out)
+		}
+	}
+	code, out, _ = captureRun(t, "spec", "stores")
+	if code != 0 || !strings.Contains(out, "stores and data access") || !strings.Contains(out, "format 2 to turn the inference off") || strings.Contains(out, "output truncated") || strings.Contains(out, "version declarations") {
+		t.Fatalf("spec stores must print one complete section = exit %d:\n%s", code, out)
+	}
+	if code, out, _ := captureRun(t, "spec", "sto"); code != 0 || !strings.Contains(out, "stores and data access") {
+		t.Fatalf("spec prefix = exit %d:\n%s", code, out)
+	}
+	code, out, _ = captureRun(t, "spec", "example")
+	if code != 0 || !strings.Contains(out, "# sysmap-format: 2") || !strings.Contains(out, `biz checkout "Checkout"`) || strings.Contains(out, "version declarations") {
+		t.Fatalf("spec example = exit %d:\n%s", code, out)
+	}
+	code, out, _ = captureRun(t, "spec", "--full")
+	if code != 0 || !strings.Contains(out, "# sysmap-format: 2") || !strings.Contains(out, "viewer deep links") || strings.Contains(out, "output truncated") {
+		t.Fatalf("spec --full = exit %d", code)
+	}
+	if code, _, stderr := captureRun(t, "spec", "nope"); code != 1 || !strings.Contains(stderr, "unknown spec section") {
+		t.Fatalf("unknown section = exit %d, stderr %q", code, stderr)
+	}
+	if code, _, stderr := captureRun(t, "spec", "m"); code != 1 || !strings.Contains(stderr, "ambiguous spec section") {
+		t.Fatalf("ambiguous section = exit %d, stderr %q", code, stderr)
+	}
+	for _, args := range [][]string{{"spec", ""}, {"spec", " "}} {
+		if code, _, stderr := captureRun(t, args...); code != 1 || !strings.Contains(stderr, "unknown spec section") {
+			t.Fatalf("%v = exit %d, stderr %q", args, code, stderr)
+		}
+	}
+	if code, _, stderr := captureRun(t, "spec", "", "stores"); code != 1 || !strings.Contains(stderr, `unexpected argument "stores"`) {
+		t.Fatalf("extra positional = exit %d, stderr %q", code, stderr)
+	}
+	if code, out, _ := captureRun(t, "spec", "--", "stores"); code != 0 || !strings.Contains(out, "stores and data access") {
+		t.Fatalf("spec -- stores = exit %d:\n%s", code, out)
+	}
+	if code, out, _ := captureRun(t, "spec", "--full=false"); code != 0 || !strings.Contains(out, "sysmap spec <section>") || strings.Contains(out, "# sysmap-format") {
+		t.Fatalf("spec --full=false = exit %d:\n%s", code, out)
+	}
+	if code, out, _ := captureRun(t, "guide", "--full=false"); code != 0 || !strings.Contains(out, "output truncated") {
+		t.Fatalf("guide --full=false = exit %d:\n%s", code, out)
+	}
+	if code, _, stderr := captureRun(t, "version", "--full"); code != 1 || !strings.Contains(stderr, "spec, guide") {
+		t.Fatalf("version --full = exit %d, stderr %q", code, stderr)
+	}
+	if code, _, stderr := captureRun(t, "spec", "--json"); code != 1 || !strings.Contains(stderr, "--json is only supported by check, impact") {
+		t.Fatalf("spec --json = exit %d, stderr %q", code, stderr)
+	}
+}
+
+func TestHumanOutputStopsAtTheLimitUntilFull(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "big.smap")
+	var source strings.Builder
+	source.WriteString("# sysmap-format: 2\n")
+	for i := 0; i < 80; i++ {
+		fmt.Fprintf(&source, "biz n%02d \"Node %02d\" : description of node %d\n", i, i, i)
+	}
+	if err := os.WriteFile(path, []byte(source.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, stderr := captureRun(t, "outline", path)
+	if code != 0 || stderr != "" || !strings.Contains(out, "output truncated") || !strings.Contains(out, "--full") || !strings.Contains(out, "subagent") {
+		t.Fatalf("outline without --full = exit %d, stderr %q:\n%s", code, stderr, out)
+	}
+	if len([]rune(out)) > outputLimit+200 {
+		t.Fatalf("outline without --full printed %d runes", len([]rune(out)))
+	}
+	if shown := strings.SplitN(out, "\n[sysmap: output truncated", 2)[0]; len([]rune(shown)) < 900 {
+		t.Fatalf("outline cut at only %d runes", len([]rune(shown)))
+	}
+	code, full, _ := captureRun(t, "outline", path, "--full")
+	if code != 0 || strings.Contains(full, "output truncated") || len(full) <= len(out) {
+		t.Fatalf("outline --full = exit %d, %d bytes", code, len(full))
+	}
+	wide := filepath.Join(dir, "wide.smap")
+	var wideSource strings.Builder
+	wideSource.WriteString("# sysmap-format: 2\n")
+	for i := 0; i < 40; i++ {
+		fmt.Fprintf(&wideSource, "biz n%02d \"节点 %02d\" : 这是第 %d 个节点的说明，用来测试多字节截断边界\n", i, i, i)
+	}
+	if err := os.WriteFile(wide, []byte(wideSource.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, _ = captureRun(t, "outline", wide)
+	shown := strings.SplitN(out, "\n[sysmap: output truncated", 2)[0]
+	if code != 0 || !utf8.ValidString(out) || !strings.Contains(out, "output truncated") || len([]rune(shown)) < 900 {
+		t.Fatalf("multibyte truncation = exit %d, %d shown runes, valid UTF-8 %v:\n%s", code, len([]rune(shown)), utf8.ValidString(out), out)
+	}
+	for _, args := range [][]string{{"json", path}, {"check", "--json", path}, {"impact", "--json", "n00", path}} {
+		code, raw, _ := captureRun(t, args...)
+		var parsed any
+		if code != 0 || json.Unmarshal([]byte(raw), &parsed) != nil || strings.Contains(raw, "output truncated") {
+			t.Fatalf("%v must stay complete JSON: exit %d, %d bytes", args, code, len(raw))
+		}
+		if args[0] == "json" && len(raw) <= outputLimit {
+			t.Fatalf("%v printed only %d bytes; expected the test to exceed the limit", args, len(raw))
+		}
+	}
+	code, out, _ = captureRun(t, "guide")
+	if code != 0 || !strings.Contains(out, "output truncated") {
+		t.Fatalf("guide without --full = exit %d:\n%s", code, out)
+	}
+	code, out, _ = captureRun(t, "guide", "--full")
+	if code != 0 || !strings.Contains(out, "Sysmap agent workflow") || !strings.Contains(out, "6. Before updating") || strings.Contains(out, "output truncated") {
+		t.Fatalf("guide --full = exit %d", code)
 	}
 }
