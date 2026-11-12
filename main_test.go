@@ -711,6 +711,29 @@ func TestSpecPrintsSections(t *testing.T) {
 	if code, _, stderr := captureRun(t, "spec", "m"); code != 1 || !strings.Contains(stderr, "ambiguous spec section") {
 		t.Fatalf("ambiguous section = exit %d, stderr %q", code, stderr)
 	}
+	for _, args := range [][]string{{"spec", ""}, {"spec", " "}} {
+		if code, _, stderr := captureRun(t, args...); code != 1 || !strings.Contains(stderr, "unknown spec section") {
+			t.Fatalf("%v = exit %d, stderr %q", args, code, stderr)
+		}
+	}
+	if code, _, stderr := captureRun(t, "spec", "", "stores"); code != 1 || !strings.Contains(stderr, `unexpected argument "stores"`) {
+		t.Fatalf("extra positional = exit %d, stderr %q", code, stderr)
+	}
+	if code, out, _ := captureRun(t, "spec", "--", "stores"); code != 0 || !strings.Contains(out, "stores and data access") {
+		t.Fatalf("spec -- stores = exit %d:\n%s", code, out)
+	}
+	if code, out, _ := captureRun(t, "spec", "--full=false"); code != 0 || !strings.Contains(out, "sysmap spec <section>") || strings.Contains(out, "# sysmap-format") {
+		t.Fatalf("spec --full=false = exit %d:\n%s", code, out)
+	}
+	if code, out, _ := captureRun(t, "guide", "--full=false"); code != 0 || !strings.Contains(out, "output truncated") {
+		t.Fatalf("guide --full=false = exit %d:\n%s", code, out)
+	}
+	if code, _, stderr := captureRun(t, "version", "--full"); code != 1 || !strings.Contains(stderr, "spec, guide") {
+		t.Fatalf("version --full = exit %d, stderr %q", code, stderr)
+	}
+	if code, _, stderr := captureRun(t, "spec", "--json"); code != 1 || !strings.Contains(stderr, "--json is only supported by check, impact") {
+		t.Fatalf("spec --json = exit %d, stderr %q", code, stderr)
+	}
 }
 
 func TestHumanOutputStopsAtTheLimitUntilFull(t *testing.T) {

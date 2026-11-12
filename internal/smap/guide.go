@@ -10,8 +10,8 @@ const Guide = `Sysmap agent workflow
    no section it lists its sections. Map output stops at 1000 characters unless
    --full is passed: narrow the query, and use --full when you need the
    convergence section at the end of an outline; a chosen spec section prints whole.
-   In that section, check whether one fact has several sources or several writers
-   before adding or moving an edge.
+   In the convergence section, check whether one fact has several sources or
+   several writers before adding or moving an edge.
 2. Keep nodes at architectural boundaries; use core for genuinely shared code,
    biz for business-specific code and ext for outside systems. In format 2 maps,
    declare data holders with '| store: <description>' and say what each edge does

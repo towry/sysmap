@@ -408,7 +408,7 @@ func SpecSectionBody(name string) (string, error) {
 		if lower == query {
 			return section.Body, nil
 		}
-		if strings.HasPrefix(lower, query) {
+		if query != "" && strings.HasPrefix(lower, query) {
 			matches = append(matches, section)
 		}
 	}

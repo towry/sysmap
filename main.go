@@ -81,27 +81,12 @@ func run(args []string) int {
 		return 0
 	}
 	cmd, rest := args[0], args[1:]
-	switch cmd {
-	case "version", "-v", "--version":
-		for _, arg := range rest {
-			if isHelpArg(arg) {
-				printDocHelp(os.Stdout, "version", "print the binary version", "sysmap version")
-				return 0
-			}
-		}
-		if len(rest) > 0 {
-			return fail("unexpected argument %q", rest[0])
-		}
-		fmt.Println(smap.ProgramVersion)
-		return 0
-	case "spec":
-		return runSpec(rest)
-	case "guide":
-		return runGuide(rest)
+	if cmd == "-v" || cmd == "--version" {
+		cmd = "version"
 	}
 
 	switch cmd {
-	case "outline", "show", "find", "check", "impact", "accept", "build", "serve", "json":
+	case "outline", "show", "find", "check", "impact", "accept", "build", "serve", "json", "spec", "guide", "version":
 	default:
 		return fail("unknown command %q\n\n%s", cmd, usage)
 	}
@@ -145,6 +130,9 @@ func run(args []string) int {
 	}
 	if coverage && len(touched) == 0 {
 		return fail("--coverage requires --touched")
+	}
+	if cmd == "spec" || cmd == "guide" || cmd == "version" {
+		return runDocCommand(cmd, positional, full)
 	}
 
 	// show takes one or more ids (or --planned); outline takes an optional id last. Anything
@@ -367,25 +355,27 @@ func writeOutput(w io.Writer, text string, full bool) {
 		cut, utf8.RuneCountInString(cut), total)
 }
 
-func runSpec(args []string) int {
-	full := false
-	section := ""
-	for _, arg := range args {
-		switch {
-		case isHelpArg(arg):
-			printDocHelp(os.Stdout, "spec", "print the .smap file format, in sections", "sysmap spec [section] [--full]")
-			return 0
-		case arg == "-full" || arg == "--full":
-			full = true
-		case strings.HasPrefix(arg, "-"):
-			return fail("unexpected argument %q", arg)
-		case section == "":
-			section = arg
-		default:
-			return fail("unexpected argument %q", arg)
+func runDocCommand(cmd string, args []string, full bool) int {
+	switch cmd {
+	case "version":
+		if len(args) > 0 {
+			return fail("unexpected argument %q", args[0])
 		}
+		fmt.Println(smap.ProgramVersion)
+		return 0
+	case "guide":
+		if len(args) > 0 {
+			return fail("unexpected argument %q", args[0])
+		}
+		writeOutput(os.Stdout, smap.Guide, full)
+		return 0
+	default: // spec
+		return runSpec(args, full)
 	}
-	if section == "" {
+}
+
+func runSpec(args []string, full bool) int {
+	if len(args) == 0 {
 		if full {
 			fmt.Print(smap.Spec)
 		} else {
@@ -393,34 +383,16 @@ func runSpec(args []string) int {
 		}
 		return 0
 	}
-	body, err := smap.SpecSectionBody(section)
+	if len(args) > 1 {
+		return fail("unexpected argument %q", args[1])
+	}
+	body, err := smap.SpecSectionBody(args[0])
 	if err != nil {
 		return fail("%v", err)
 	}
 	// A chosen section is already the narrow view; print it whole.
 	fmt.Print(body)
 	return 0
-}
-
-func runGuide(args []string) int {
-	full := false
-	for _, arg := range args {
-		switch {
-		case isHelpArg(arg):
-			printDocHelp(os.Stdout, "guide", "print the versioned agent workflow", "sysmap guide [--full]")
-			return 0
-		case arg == "-full" || arg == "--full":
-			full = true
-		default:
-			return fail("unexpected argument %q", arg)
-		}
-	}
-	writeOutput(os.Stdout, smap.Guide, full)
-	return 0
-}
-
-func printDocHelp(w io.Writer, cmd, description, usageLine string) {
-	fmt.Fprintf(w, "sysmap %s: %s\n\nusage:\n  %s\n\nrun 'sysmap' for all commands and file defaults.\n", cmd, description, usageLine)
 }
 
 func isHelpArg(arg string) bool {
