@@ -16,23 +16,25 @@ A map of a system that an agent can maintain in a small text file and a person c
 
 <!-- sysmap-commands: begin -->
 ```
-sysmap outline [file] [-d N] [--no-convergence] [id]   tree of the system (default depth 2), or of one node
-sysmap show <id...|flow> [file]     zoom into node(s), or print a flow's steps
-sysmap show --planned [file]        zoom into every planned (+, ~ or -) node in one shot
-sysmap find <query> [file]          search ids, titles, descriptions, details and @ refs
-sysmap find --caveats [file]        list node, edge and flow caveats
-sysmap check [file] [--refs] [--strict] [--json]  validate rules and references
+sysmap outline [file] [-d N] [--no-convergence] [--full] [id]   tree of the system (default depth 2), or of one node
+sysmap show <id...|flow> [file] [--full]     zoom into node(s), or print a flow's steps
+sysmap show --planned [file] [--full]        zoom into every planned (+, ~ or -) node in one shot
+sysmap find <query> [file] [--full]          search ids, titles, descriptions, details and @ refs
+sysmap find --caveats [file] [--full]        list node, edge and flow caveats
+sysmap check [file] [--refs] [--strict] [--json] [--full]  validate rules and references
 sysmap check [file] --touched files [--coverage]  check planned ownership or CI coverage
-sysmap impact [id...] [file] [--json]  inspect planned changes or an in-memory what-if
+sysmap impact [id...] [file] [--json] [--full]  inspect planned changes or an in-memory what-if
 sysmap accept [file]                validate and apply shipped node/edge plans
 sysmap build [file] [-o out.html]   write one shareable HTML file
 sysmap serve [file] [-addr host:port]  show in the browser and follow edits
 sysmap json [file]                  the model as JSON
-sysmap spec                         the file format, for writing a map
-sysmap guide                        the versioned agent workflow
+sysmap spec [section] [--full]      the file format, in sections; --full prints all
+sysmap guide [--full]               the versioned agent workflow
 sysmap version
 ```
 <!-- sysmap-commands: end -->
+
+Commands that print a map or report stop at 1000 characters with a notice; add `--full` to print all, or narrow the query (`outline <id>`, `show <id>`). A selected `sysmap spec <section>` prints whole, and `check --refs` starts with the refs it resolved. `--json` output is never truncated.
 
 Add `--tasks <file>` to `serve`, `build`, `json`, `check`, `show` or `impact` to join a Markdown task checklist without editing the map. `check --tasks` warns for unknown task node ids and for `+`/`~` nodes with no task; a missing tasks file is an error. The file is view-time only: create it with the change, tick it as work proceeds, and delete it after `sysmap accept`. See [examples/shop.tasks.md](examples/shop.tasks.md):
 
@@ -47,11 +49,11 @@ To see the missing-task warning, check the planned map instead; it has a planned
 sysmap check examples/shop-plan.smap --tasks examples/shop.tasks.md
 ```
 
-`file` defaults to `$SYSMAP_FILE`, `system.smap`, then `.sysmap/system.smap`. Node ids are local to their file and may not contain a dot; a mounted node is addressed as `<mount>.<id>`. Map lines start in column 0; indent a child by two spaces. In a format 2 map, detail and ref lines are indented exactly one level under the node, edge or flow they belong to. `sysmap check` prints the diagnostics (repeated messages collapse after three); other commands print errors and a one-line warning summary. `find` shows the matching description, detail or title under each hit. See [examples/shop.smap](examples/shop.smap), and run `sysmap spec` for `mount` and `bind`.
+`file` defaults to `$SYSMAP_FILE`, `system.smap`, then `.sysmap/system.smap`. Node ids are local to their file and may not contain a dot; a mounted node is addressed as `<mount>.<id>`. Map lines start in column 0; indent a child by two spaces. In a format 2 map, detail and ref lines are indented exactly one level under the node, edge or flow they belong to. `sysmap check` prints the diagnostics (repeated messages collapse after three); other commands print errors and a one-line warning summary. `find` shows the matching description, detail or title under each hit. See [examples/shop.smap](examples/shop.smap), and run `sysmap spec mount` for `mount` and `bind`.
 
-Each map file declares its format with `# sysmap-format: 2` and the release its maintainer last reviewed it with using `# sysmap-reviewed-with: v0.1.13`. A file without a declaration is read as legacy format 1, which infers reads and writes from the arrows instead of `| store:`/`| access:`, and every mounted file must match its parent's format. The reviewed version records the release the map was actually checked against, not its creation version; run `sysmap check --refs`, compare the map with the code and review `sysmap spec` before updating it. Undeclared versions stay unknown; the viewer and `check` show each mounted file's status and any available upgrade guidance. Declarations do not guarantee accuracy. Older Sysmap releases ignore these comments and may not reject future formats.
+Each map file declares its format with `# sysmap-format: 2` and the release its maintainer last reviewed it with using `# sysmap-reviewed-with: v0.1.13`. A file without a declaration is read as legacy format 1, which infers reads and writes from the arrows instead of `| store:`/`| access:`, and every mounted file must match its parent's format. The reviewed version records the release the map was actually checked against, not its creation version; run `sysmap check --refs`, compare the map with the code and review the relevant `sysmap spec <section>` output before updating it. Undeclared versions stay unknown; the viewer and `check` show each mounted file's status and any available upgrade guidance. Declarations do not guarantee accuracy. Older Sysmap releases ignore these comments and may not reject future formats.
 
-Agents follow a workflow shipped with the binary: `sysmap guide` prints it, and `sysmap spec` carries the format it refers to. The external `using-sysmap` skill should be reduced to point at `sysmap guide`; that is a follow-up in the skill's own repository, outside this repo.
+Agents follow a workflow shipped with the binary: `sysmap guide --full` prints it, and `sysmap spec` carries the format it refers to. The external `using-sysmap` skill should be reduced to point at `sysmap guide --full`; that is a follow-up in the skill's own repository, outside this repo.
 
 ## Install
 

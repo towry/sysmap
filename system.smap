@@ -4,6 +4,8 @@
 system "sysmap" : a system map an agent can maintain in text and a person can browse in one HTML page
 
 biz cli "CLI" : routes commands, parses flags, prints diagnostics
+  | help: '<command> -h' lists only that command's flags and exits 0
+  | output: map and report text stops at 1000 characters unless --full; a chosen spec section prints whole; check --refs starts with resolved refs; JSON never truncates
   @ main.go#run
 core loader "Load and accept" : reads the map, composes mounts and binds, applies plans
   @ internal/smap/file.go#Load
@@ -30,7 +32,9 @@ core tasks "Tasks overlay" : joins a Markdown checklist at view time
 core version "Release guidance" : reviewed-with advice and the release change table
   @ internal/smap/version.go#Guidance
 biz docs "Versioned docs" : spec and agent guide printed by the CLI
+  | spec: an example plus named sections; 'sysmap spec <section>' prints one whole
   @ internal/smap/spec.go#Spec
+  @ internal/smap/spec.go#SpecSectionBody
   @ internal/smap/guide.go#Guide
 
 # command surface

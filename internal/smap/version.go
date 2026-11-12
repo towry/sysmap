@@ -60,13 +60,13 @@ func (f FileVersion) Guidance() string {
 	}
 	prefix := ""
 	if f.Format == "" {
-		prefix = "File format is undeclared. Review sysmap spec before declaring it. "
+		prefix = "File format is undeclared. Review the relevant sysmap spec sections before declaring it. "
 	}
 	if f.Reviewed == "" || !releaseVersion.MatchString(f.Reviewed) {
-		return prefix + "Review version is unknown. Run " + check + " and review sysmap spec before recording the version used."
+		return prefix + "Review version is unknown. Run " + check + " and review the relevant sysmap spec sections before recording the version used."
 	}
 	if !releaseVersion.MatchString(ProgramVersion) {
-		return prefix + "Current program version is not a stable release; upgrade guidance is unknown. Run " + check + " and review sysmap spec."
+		return prefix + "Current program version is not a stable release; upgrade guidance is unknown. Run " + check + " and review the relevant sysmap spec sections."
 	}
 	if f.Reviewed == ProgramVersion {
 		return prefix + "Reviewed with this release. Version metadata does not verify map accuracy; run " + check + "."
@@ -85,7 +85,7 @@ func (f FileVersion) Guidance() string {
 		}
 	}
 	if len(changes) == 0 {
-		return prefix + "No recorded release changes apply to this span; no verified migration checklist is available. Run " + check + " and review sysmap spec before updating the review version."
+		return prefix + "No recorded release changes apply to this span; no verified migration checklist is available. Run " + check + " and review the relevant sysmap spec sections before updating the review version."
 	}
 	// A single release needs no repeated version label; retain the original
 	// v0.1.1 to v0.1.2 wording without a special-case migration rule.
@@ -96,7 +96,7 @@ func (f FileVersion) Guidance() string {
 	if !reviewedKnown || !currentKnown {
 		advice += "Release history is incomplete for this span; unlisted releases may require additional review. "
 	}
-	return advice + "Run " + check + ", review sysmap spec and the map against the code, then update the reviewed version."
+	return advice + "Run " + check + ", review the relevant sysmap spec sections and the map against the code, then update the reviewed version."
 }
 
 func compareReleases(left, right string) int {

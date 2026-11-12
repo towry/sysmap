@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/towry/sysmap/internal/smap"
 )
@@ -14,20 +16,20 @@ var version = "dev" // set with -ldflags "-X main.version=..."; go install build
 
 const usage = `sysmap: a system map an agent can maintain and a person can browse.
 
-  sysmap outline [file] [-d N] [--no-convergence] [id]   tree of the system (default depth 2), or of one node
-  sysmap show <id...|flow> [file]     zoom into node(s), or print a flow's steps
-  sysmap show --planned [file]        zoom into every planned (+, ~ or -) node in one shot
-  sysmap find <query> [file]          search ids, titles, descriptions, details and @ refs
-  sysmap find --caveats [file]        list node, edge and flow caveats
-  sysmap check [file] [--refs] [--strict] [--json]  validate rules and references
+  sysmap outline [file] [-d N] [--no-convergence] [--full] [id]   tree of the system (default depth 2), or of one node
+  sysmap show <id...|flow> [file] [--full]     zoom into node(s), or print a flow's steps
+  sysmap show --planned [file] [--full]        zoom into every planned (+, ~ or -) node in one shot
+  sysmap find <query> [file] [--full]          search ids, titles, descriptions, details and @ refs
+  sysmap find --caveats [file] [--full]        list node, edge and flow caveats
+  sysmap check [file] [--refs] [--strict] [--json] [--full]  validate rules and references
   sysmap check [file] --touched files [--coverage]  check planned ownership or CI coverage
-  sysmap impact [id...] [file] [--json]  inspect planned changes or an in-memory what-if
+  sysmap impact [id...] [file] [--json] [--full]  inspect planned changes or an in-memory what-if
   sysmap accept [file]                validate and apply shipped node/edge plans
   sysmap build [file] [-o out.html]   write one shareable HTML file
   sysmap serve [file] [-addr host:port]  show in the browser and follow edits
   sysmap json [file]                  the model as JSON
-  sysmap spec                         the file format, for writing a map
-  sysmap guide                        the versioned agent workflow
+  sysmap spec [section] [--full]      the file format, in sections; --full prints all
+  sysmap guide [--full]               the versioned agent workflow
   sysmap version
 
 file ends in .smap or contains a /; any other word is a node id (for find, the query).
@@ -40,36 +42,62 @@ check warns when a changed code file is not covered by a planned owner. --covera
 checks ownership without plan marks; --strict fails on warnings; --json prints one report.
 --tasks <file> joins a Markdown checklist for serve, build, json, check, show and impact;
 it is never read without the flag and never changes the .smap.
+Human-readable output stops at 1000 characters with a notice; add --full to print all,
+or narrow the query (outline <id>, show <id>). A selected 'sysmap spec <section>'
+prints whole; check --refs starts with the refs it resolved. --json is never truncated.
 `
+
+// outputLimit is how much human-readable output a command prints before it stops
+// and points at --full. Agents read these commands, so an accidental full-map
+// dump must not consume their context.
+const outputLimit = 1000
+
+// allowedFlags is the single source of truth for which flags each command
+// accepts. Every flag is registered on the FlagSet so parsing keeps normal flag
+// semantics (values and "--"); -h and the misplaced-flag error filter this table.
+var commandOrder = []string{"outline", "show", "find", "check", "impact", "accept", "build", "serve", "json", "spec", "guide", "version"}
+
+var allowedFlags = map[string][]string{
+	"outline": {"d", "no-convergence", "full"},
+	"show":    {"planned", "tasks", "full"},
+	"find":    {"caveats", "full"},
+	"check":   {"refs", "touched", "tasks", "json", "strict", "coverage", "full"},
+	"impact":  {"json", "tasks", "full"},
+	"accept":  {},
+	"build":   {"o", "tasks"},
+	"serve":   {"addr", "tasks"},
+	"json":    {"tasks"},
+	"spec":    {"full"},
+	"guide":   {"full"},
+	"version": {},
+}
 
 func main() { os.Exit(run(os.Args[1:])) }
 
 func run(args []string) int {
 	smap.SetProgramVersion(version)
-	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
+	if len(args) == 0 || isHelpArg(args[0]) || args[0] == "help" {
 		fmt.Print(usage)
 		return 0
 	}
 	cmd, rest := args[0], args[1:]
 	switch cmd {
 	case "version", "-v", "--version":
+		for _, arg := range rest {
+			if isHelpArg(arg) {
+				printDocHelp(os.Stdout, "version", "print the binary version", "sysmap version")
+				return 0
+			}
+		}
 		if len(rest) > 0 {
 			return fail("unexpected argument %q", rest[0])
 		}
 		fmt.Println(smap.ProgramVersion)
 		return 0
 	case "spec":
-		if len(rest) > 0 {
-			return fail("unexpected argument %q", rest[0])
-		}
-		fmt.Print(smap.Spec)
-		return 0
+		return runSpec(rest)
 	case "guide":
-		if len(rest) > 0 {
-			return fail("unexpected argument %q", rest[0])
-		}
-		fmt.Print(smap.Guide)
-		return 0
+		return runGuide(rest)
 	}
 
 	switch cmd {
@@ -79,52 +107,43 @@ func run(args []string) int {
 	}
 
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
-	depth := fs.Int("d", 2, "outline depth")
-	noConvergence := fs.Bool("no-convergence", false, "omit the outline convergence section")
-	out := fs.String("o", "sysmap.html", "output file")
-	addr := fs.String("addr", "127.0.0.1:4317", "listen address")
-	asJSON := fs.Bool("json", false, "machine-readable output")
-	strict := fs.Bool("strict", false, "fail check on warnings as well as errors")
-	coverage := fs.Bool("coverage", false, "check touched file coverage without requiring plan markers")
-	refs := fs.Bool("refs", false, "verify @ path[:line] references")
-	caveats := fs.Bool("caveats", false, "list nodes with unverified: or open: caveats")
-	planned := fs.Bool("planned", false, "show all planned (+ and ~) nodes")
-	tasks := fs.String("tasks", "", "tasks checklist file")
+	fs.Usage = func() {} // -h prints through printCommandHelp; parse errors stay one line
+	depth, noConvergence := 2, false
+	fs.IntVar(&depth, "d", 2, "outline depth")
+	fs.BoolVar(&noConvergence, "no-convergence", false, "omit the outline convergence section")
+	out, addr, tasks := "sysmap.html", "127.0.0.1:4317", ""
+	fs.StringVar(&out, "o", "sysmap.html", "output file")
+	fs.StringVar(&addr, "addr", "127.0.0.1:4317", "listen address")
+	asJSON, strict, coverage, refs, caveats, planned, full := false, false, false, false, false, false, false
+	fs.BoolVar(&asJSON, "json", false, "machine-readable output")
+	fs.BoolVar(&strict, "strict", false, "fail check on warnings as well as errors")
+	fs.BoolVar(&coverage, "coverage", false, "check touched file coverage without requiring plan markers")
+	fs.BoolVar(&refs, "refs", false, "verify @ path[:line] references")
+	fs.BoolVar(&caveats, "caveats", false, "list nodes with unverified: or open: caveats")
+	fs.BoolVar(&planned, "planned", false, "show all planned (+ and ~) nodes")
+	fs.StringVar(&tasks, "tasks", "", "tasks checklist file")
+	fs.BoolVar(&full, "full", false, "print all output instead of stopping at 1000 characters")
 	var touched stringListFlag
 	fs.Var(&touched, "touched", "touched code files (comma- or whitespace-separated)")
 	positional, err := parseInterleaved(fs, rest)
+	if err == flag.ErrHelp {
+		printCommandHelp(os.Stdout, cmd, fs)
+		return 0
+	}
 	if err != nil {
 		return 2
 	}
-	allowed := map[string][]string{
-		"outline": {"d", "no-convergence"}, "show": {"planned", "tasks"}, "find": {"caveats"},
-		"check":  {"refs", "touched", "tasks", "json", "strict", "coverage"},
-		"impact": {"json", "tasks"}, "build": {"o", "tasks"},
-		"serve": {"addr", "tasks"}, "json": {"tasks"},
-	}
 	var flagError string
 	fs.Visit(func(f *flag.Flag) {
-		for _, name := range allowed[cmd] {
-			if name == f.Name {
-				return
-			}
+		if flagError != "" || containsFlag(allowedFlags[cmd], f.Name) {
+			return
 		}
-		var commands []string
-		for _, c := range []string{"outline", "show", "find", "check", "impact", "build", "serve", "json"} {
-			for _, name := range allowed[c] {
-				if name == f.Name {
-					commands = append(commands, c)
-				}
-			}
-		}
-		if flagError == "" {
-			flagError = fmt.Sprintf("--%s is only supported by %s", f.Name, strings.Join(commands, ", "))
-		}
+		flagError = fmt.Sprintf("--%s is only supported by %s", f.Name, strings.Join(commandsWithFlag(f.Name), ", "))
 	})
 	if flagError != "" {
 		return fail("%s", flagError)
 	}
-	if *coverage && len(touched) == 0 {
+	if coverage && len(touched) == 0 {
 		return fail("--coverage requires --touched")
 	}
 
@@ -135,7 +154,7 @@ func run(args []string) int {
 	var ids, words []string
 	for _, p := range positional {
 		isMapArg := strings.HasSuffix(p, ".smap") || strings.Contains(p, "/")
-		if cmd == "find" && !*caveats {
+		if cmd == "find" && !caveats {
 			isMapArg = file == "" && strings.HasSuffix(p, ".smap") && len(positional) > 1
 		}
 		switch {
@@ -153,14 +172,14 @@ func run(args []string) int {
 	}
 	query := strings.Join(words, " ")
 	if cmd == "find" {
-		if *caveats {
+		if caveats {
 			if query != "" {
 				return fail("find --caveats takes no search word")
 			}
 		} else if query == "" {
 			return fail("find needs a search word")
 		}
-	} else if cmd == "show" && *planned && len(ids) > 0 {
+	} else if cmd == "show" && planned && len(ids) > 0 {
 		return fail("show --planned takes no node id")
 	} else if cmd != "show" && cmd != "outline" && cmd != "impact" && id != "" {
 		if file != "" {
@@ -170,8 +189,8 @@ func run(args []string) int {
 	}
 	path, err := smap.Resolve(file)
 	if err != nil {
-		if cmd == "check" && *asJSON {
-			return printCheckReport(nil, []smap.Diag{{File: file, Level: "error", Msg: err.Error()}}, nil, *strict)
+		if cmd == "check" && asJSON {
+			return printCheckReport(nil, []smap.Diag{{File: file, Level: "error", Msg: err.Error()}}, nil, strict)
 		}
 		return fail("%v", err)
 	}
@@ -198,7 +217,7 @@ func run(args []string) int {
 		}
 		return 0
 	case "serve":
-		if err := smap.Serve(path, *tasks, *addr); err != nil {
+		if err := smap.Serve(path, tasks, addr); err != nil {
 			return fail("%v", err)
 		}
 		return 0
@@ -206,19 +225,19 @@ func run(args []string) int {
 
 	src, m, diags, err := smap.Load(path)
 	if err != nil {
-		if cmd == "check" && *asJSON {
-			return printCheckReport(nil, []smap.Diag{{File: path, Level: "error", Msg: err.Error()}}, nil, *strict)
+		if cmd == "check" && asJSON {
+			return printCheckReport(nil, []smap.Diag{{File: path, Level: "error", Msg: err.Error()}}, nil, strict)
 		}
 		return fail("%v", err)
 	}
 	resolvedRefs := []smap.ResolvedRef{}
-	if cmd == "check" && *refs {
+	if cmd == "check" && refs {
 		refDiags, resolved := m.CheckReferences()
 		diags = append(diags, refDiags...)
 		resolvedRefs = resolved
 	}
 	if cmd == "check" && len(touched) > 0 {
-		if *coverage {
+		if coverage {
 			diags = append(diags, m.CheckCoverage(touched)...)
 		} else {
 			diags = append(diags, m.CheckTouched(touched)...)
@@ -226,24 +245,24 @@ func run(args []string) int {
 	}
 	var overlay *smap.TaskOverlay
 	var ownTasks map[string][]smap.Task
-	if *tasks != "" {
-		taskSrc, list, taskDiags, err := smap.LoadTasks(*tasks)
+	if tasks != "" {
+		taskSrc, list, taskDiags, err := smap.LoadTasks(tasks)
 		if err != nil {
-			if cmd == "check" && *asJSON {
-				diags = append(diags, smap.Diag{File: *tasks, Level: "error", Msg: fmt.Sprintf("cannot read tasks: %v", err)})
-				return printCheckReport(m, diags, resolvedRefs, *strict)
+			if cmd == "check" && asJSON {
+				diags = append(diags, smap.Diag{File: tasks, Level: "error", Msg: fmt.Sprintf("cannot read tasks: %v", err)})
+				return printCheckReport(m, diags, resolvedRefs, strict)
 			}
-			return fail("cannot read tasks %s: %v", *tasks, err)
+			return fail("cannot read tasks %s: %v", tasks, err)
 		}
 		overlay = &smap.TaskOverlay{Source: taskSrc, Tasks: list}
 		ownTasks = m.OwnTasks(list)
 		diags = append(diags, taskDiags...)
 		if cmd == "check" {
-			diags = append(diags, m.CheckTasks(list, *tasks)...)
+			diags = append(diags, m.CheckTasks(list, tasks)...)
 		}
 	}
-	if cmd == "check" && *asJSON {
-		return printCheckReport(m, diags, resolvedRefs, *strict)
+	if cmd == "check" && asJSON {
+		return printCheckReport(m, diags, resolvedRefs, strict)
 	}
 	printDiagnostics(path, cmd == "check", diags)
 	if smap.HasErrors(diags) {
@@ -252,23 +271,26 @@ func run(args []string) int {
 
 	switch cmd {
 	case "check":
+		var report strings.Builder
 		for _, r := range resolvedRefs {
-			fmt.Printf("%s:%d: %s resolved to %s:%v\n", r.File, r.Line, r.Ref, r.Path, r.Lines)
+			fmt.Fprintf(&report, "%s:%d: %s resolved to %s:%v\n", r.File, r.Line, r.Ref, r.Path, r.Lines)
 		}
-		fmt.Printf("ok: %d nodes, %d edges, %d flows\n", len(m.Nodes), len(m.Edges), len(m.Flows))
-		fmt.Print(m.VersionText())
-		if *strict && len(diags) > 0 {
+		fmt.Fprintf(&report, "ok: %d nodes, %d edges, %d flows\n", len(m.Nodes), len(m.Edges), len(m.Flows))
+		report.WriteString(m.VersionText())
+		// Refs come first so the cap always shows the lines --refs asked for.
+		writeOutput(os.Stdout, report.String(), full)
+		if strict && len(diags) > 0 {
 			return 1
 		}
 	case "outline":
-		text, err := m.OutlineWithOptions(id, *depth, smap.OutlineOptions{Convergence: !*noConvergence})
+		text, err := m.OutlineWithOptions(id, depth, smap.OutlineOptions{Convergence: !noConvergence})
 		if err != nil {
 			return fail("%v", err)
 		}
-		fmt.Print(text)
+		writeOutput(os.Stdout, text, full)
 	case "show":
-		if *planned {
-			fmt.Print(m.ShowPlanned(ownTasks))
+		if planned {
+			writeOutput(os.Stdout, m.ShowPlanned(ownTasks), full)
 			return 0
 		}
 		if len(ids) == 0 {
@@ -282,16 +304,16 @@ func run(args []string) int {
 			}
 			blocks = append(blocks, strings.TrimRight(text, "\n"))
 		}
-		fmt.Println(strings.Join(blocks, "\n\n"))
+		writeOutput(os.Stdout, strings.Join(blocks, "\n\n")+"\n", full)
 	case "find":
-		if *caveats {
-			fmt.Print(m.FindCaveats())
+		if caveats {
+			writeOutput(os.Stdout, m.FindCaveats(), full)
 		} else {
 			result := m.Find(query)
 			if result == "" {
 				fmt.Fprintf(os.Stderr, "no match for %q\n", query)
 			}
-			fmt.Print(result)
+			writeOutput(os.Stdout, result, full)
 		}
 	case "impact":
 		for _, id := range ids {
@@ -300,7 +322,7 @@ func run(args []string) int {
 			}
 		}
 		imp := m.Impact()
-		if *asJSON {
+		if asJSON {
 			enc := json.NewEncoder(os.Stdout)
 			enc.SetIndent("", "  ")
 			if err := enc.Encode(imp); err != nil {
@@ -308,16 +330,158 @@ func run(args []string) int {
 			}
 			return 0
 		}
-		fmt.Print(imp.TextWithTasks(ownTasks))
+		writeOutput(os.Stdout, imp.TextWithTasks(ownTasks), full)
 	case "json":
 		fmt.Println(string(m.JSONWithTasks(src, overlay, diags)))
 	case "build":
-		if err := os.WriteFile(*out, m.HTMLWithTasks(src, overlay, diags, false), 0o644); err != nil {
+		if err := os.WriteFile(out, m.HTMLWithTasks(src, overlay, diags, false), 0o644); err != nil {
 			return fail("%v", err)
 		}
-		fmt.Printf("wrote %s\n", *out)
+		fmt.Printf("wrote %s\n", out)
 	}
 	return 0
+}
+
+// writeOutput prints text, stopping at outputLimit characters unless full is set.
+// The notice names the flag and the alternative so a reader does not have to
+// guess how to see the rest.
+func writeOutput(w io.Writer, text string, full bool) {
+	total := utf8.RuneCountInString(text)
+	if full || total <= outputLimit {
+		io.WriteString(w, text)
+		return
+	}
+	cutAt, count := len(text), 0
+	for i := range text {
+		if count == outputLimit {
+			cutAt = i
+			break
+		}
+		count++
+	}
+	cut := text[:cutAt]
+	if i := strings.LastIndexByte(cut, '\n'); i >= 0 && utf8.RuneCountInString(cut[:i]) >= outputLimit/2 {
+		cut = cut[:i]
+	}
+	fmt.Fprintf(w, "%s\n[sysmap: output truncated to %d of %d characters; add --full to print all, or run the command in a subagent]\n",
+		cut, utf8.RuneCountInString(cut), total)
+}
+
+func runSpec(args []string) int {
+	full := false
+	section := ""
+	for _, arg := range args {
+		switch {
+		case isHelpArg(arg):
+			printDocHelp(os.Stdout, "spec", "print the .smap file format, in sections", "sysmap spec [section] [--full]")
+			return 0
+		case arg == "-full" || arg == "--full":
+			full = true
+		case strings.HasPrefix(arg, "-"):
+			return fail("unexpected argument %q", arg)
+		case section == "":
+			section = arg
+		default:
+			return fail("unexpected argument %q", arg)
+		}
+	}
+	if section == "" {
+		if full {
+			fmt.Print(smap.Spec)
+		} else {
+			fmt.Print(smap.SpecIndex)
+		}
+		return 0
+	}
+	body, err := smap.SpecSectionBody(section)
+	if err != nil {
+		return fail("%v", err)
+	}
+	// A chosen section is already the narrow view; print it whole.
+	fmt.Print(body)
+	return 0
+}
+
+func runGuide(args []string) int {
+	full := false
+	for _, arg := range args {
+		switch {
+		case isHelpArg(arg):
+			printDocHelp(os.Stdout, "guide", "print the versioned agent workflow", "sysmap guide [--full]")
+			return 0
+		case arg == "-full" || arg == "--full":
+			full = true
+		default:
+			return fail("unexpected argument %q", arg)
+		}
+	}
+	writeOutput(os.Stdout, smap.Guide, full)
+	return 0
+}
+
+func printDocHelp(w io.Writer, cmd, description, usageLine string) {
+	fmt.Fprintf(w, "sysmap %s: %s\n\nusage:\n  %s\n\nrun 'sysmap' for all commands and file defaults.\n", cmd, description, usageLine)
+}
+
+func isHelpArg(arg string) bool {
+	return arg == "-h" || arg == "-help" || arg == "--help"
+}
+
+func containsFlag(flags []string, name string) bool {
+	for _, flag := range flags {
+		if flag == name {
+			return true
+		}
+	}
+	return false
+}
+
+// commandsWithFlag lists the commands that accept a flag, in command order, so
+// the misplaced-flag error stays accurate without a second table.
+func commandsWithFlag(name string) []string {
+	var commands []string
+	for _, cmd := range commandOrder {
+		if containsFlag(allowedFlags[cmd], name) {
+			commands = append(commands, cmd)
+		}
+	}
+	return commands
+}
+
+// commandUsageLines returns the global usage lines for one command, so the
+// per-command help and the top-level listing stay in sync.
+func commandUsageLines(cmd string) []string {
+	var lines []string
+	for _, line := range strings.Split(usage, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "sysmap "+cmd || strings.HasPrefix(line, "sysmap "+cmd+" ") {
+			lines = append(lines, line)
+		}
+	}
+	return lines
+}
+
+func printCommandHelp(w io.Writer, cmd string, fs *flag.FlagSet) {
+	fmt.Fprintf(w, "usage:\n")
+	for _, line := range commandUsageLines(cmd) {
+		fmt.Fprintf(w, "  %s\n", line)
+	}
+	fmt.Fprintf(w, "\nflags:\n")
+	if len(allowedFlags[cmd]) == 0 {
+		fmt.Fprintln(w, "  (none)")
+	} else {
+		help := flag.NewFlagSet(cmd, flag.ContinueOnError)
+		fs.VisitAll(func(f *flag.Flag) {
+			if !containsFlag(allowedFlags[cmd], f.Name) {
+				return
+			}
+			help.Var(f.Value, f.Name, f.Usage)
+			help.Lookup(f.Name).DefValue = f.DefValue
+		})
+		help.SetOutput(w)
+		help.PrintDefaults()
+	}
+	fmt.Fprintf(w, "\nrun 'sysmap' for all commands and file defaults.\n")
 }
 
 // diagnosticLines formats diagnostics for stderr. check prints every warning; other
