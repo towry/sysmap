@@ -5,7 +5,7 @@ system "sysmap" : a system map an agent can maintain in text and a person can br
 
 biz cli "CLI" : routes commands, parses flags, prints diagnostics
   | help: '<command> -h' lists only that command's flags and exits 0
-  | output: map and report text stops at 1000 characters unless --full; a chosen spec section prints whole; check --refs starts with resolved refs; JSON never truncates
+  | output: map and report text stops at 1000 characters unless --full; a chosen spec section prints whole; check --refs starts with resolved #Symbol anchors; JSON never truncates
   @ main.go#run
 core loader "Load and accept" : reads the map, composes mounts and binds, applies plans
   @ internal/smap/file.go#Load

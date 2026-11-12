@@ -44,7 +44,7 @@ checks ownership without plan marks; --strict fails on warnings; --json prints o
 it is never read without the flag and never changes the .smap.
 Human-readable output stops at 1000 characters with a notice; add --full to print all,
 or narrow the query (outline <id>, show <id>). A selected 'sysmap spec <section>'
-prints whole; check --refs starts with the refs it resolved. --json is never truncated.
+prints whole; check --refs starts with resolved #Symbol anchors. --json is never truncated.
 `
 
 // outputLimit is how much human-readable output a command prints before it stops

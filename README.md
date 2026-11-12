@@ -34,7 +34,7 @@ sysmap version
 ```
 <!-- sysmap-commands: end -->
 
-Commands that print a map or report stop at 1000 characters with a notice; add `--full` to print all, or narrow the query (`outline <id>`, `show <id>`). A selected `sysmap spec <section>` prints whole, and `check --refs` starts with the refs it resolved. `--json` output is never truncated.
+Commands that print a map or report stop at 1000 characters with a notice; add `--full` to print all, or narrow the query (`outline <id>`, `show <id>`). A selected `sysmap spec <section>` prints whole, and `check --refs` starts with the `#Symbol` anchors it resolved. `--json` output is never truncated.
 
 Add `--tasks <file>` to `serve`, `build`, `json`, `check`, `show` or `impact` to join a Markdown task checklist without editing the map. `check --tasks` warns for unknown task node ids and for `+`/`~` nodes with no task; a missing tasks file is an error. The file is view-time only: create it with the change, tick it as work proceeds, and delete it after `sysmap accept`. See [examples/shop.tasks.md](examples/shop.tasks.md):
 
@@ -53,7 +53,7 @@ sysmap check examples/shop-plan.smap --tasks examples/shop.tasks.md
 
 Each map file declares its format with `# sysmap-format: 2` and the release its maintainer last reviewed it with using `# sysmap-reviewed-with: v0.1.13`. A file without a declaration is read as legacy format 1, which infers reads and writes from the arrows instead of `| store:`/`| access:`, and every mounted file must match its parent's format. The reviewed version records the release the map was actually checked against, not its creation version; run `sysmap check --refs`, compare the map with the code and review the relevant `sysmap spec <section>` output before updating it. Undeclared versions stay unknown; the viewer and `check` show each mounted file's status and any available upgrade guidance. Declarations do not guarantee accuracy. Older Sysmap releases ignore these comments and may not reject future formats.
 
-Agents follow a workflow shipped with the binary: `sysmap guide --full` prints it, and `sysmap spec` carries the format it refers to. The external `using-sysmap` skill should be reduced to point at `sysmap guide --full`; that is a follow-up in the skill's own repository, outside this repo.
+Agents follow a workflow shipped with the binary: `sysmap guide --full` prints it, and `sysmap spec` carries the format it refers to.
 
 ## Install
 

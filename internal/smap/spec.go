@@ -298,7 +298,7 @@ command notes
   'sysmap impact <id...> [file]' is the what-if form: it marks nodes ~ in memory only.
   Human-readable output stops at 1000 characters and prints a notice; add --full to
   print all, or narrow the query. A selected 'sysmap spec <section>' prints whole;
-  check --refs prints its resolved refs first. --json output is never truncated, and
+  check --refs prints its resolved #Symbol anchors first. --json output is never truncated, and
   running 'sysmap spec' with no section lists these names.
 
 viewer deep links (URL hash on sysmap serve / build page)
