@@ -136,6 +136,29 @@ flow work
 	if d := m.CheckRefs(); !HasErrors(d) {
 		t.Fatal("stale anchors not detected")
 	}
+	for _, format := range []string{"2", "3"} {
+		t.Run("declaration literal format "+format, func(t *testing.T) {
+			dir := t.TempDir()
+			code := "restock_item!(item)\ndefp  restock_item!(item)\ndefp restock_item!extra(item)\ndefp restock_item!(item)\n# defp restock_item!(item)\n"
+			writeMapFile(t, dir, "inventory.ex", code)
+			file := writeMapFile(t, dir, "map.smap", "# sysmap-format: "+format+"\ncore inventory\n  @ inventory.ex#defp restock_item!\n")
+			m, _ := loadModel(t, file)
+			diags, refs := m.CheckReferences()
+			// Literal matching excludes calls, different whitespace and longer names,
+			// but still includes a comment: it is not a definition parser.
+			if HasErrors(diags) || len(refs) != 1 || refs[0].Ref != "inventory.ex#defp restock_item!" || !reflect.DeepEqual(refs[0].Lines, []int{4, 5}) {
+				t.Fatalf("declaration literal: %+v %+v", diags, refs)
+			}
+			writeMapFile(t, dir, "inventory.ex", "# inserted line\n"+code)
+			if d, r := m.CheckReferences(); HasErrors(d) || len(r) != 1 || !reflect.DeepEqual(r[0].Lines, []int{5, 6}) {
+				t.Fatalf("moved declaration literal: %+v %+v", d, r)
+			}
+			writeMapFile(t, dir, "inventory.ex", strings.ReplaceAll(code, "defp restock", "defp  restock"))
+			if d, r := m.CheckReferences(); !HasErrors(d) || len(r) != 0 {
+				t.Fatalf("changed literal must fail: %+v %+v", d, r)
+			}
+		})
+	}
 }
 
 func TestFormat2ValidationAndMixedMounts(t *testing.T) {
