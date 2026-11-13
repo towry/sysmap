@@ -40,17 +40,104 @@ flow checkout "Checkout" : optional note
 
 version declarations
   Declare at most once, before map content:
-    # sysmap-format: 2              the format this file is written in; 1 or 2
+    # sysmap-format: 3              the format this file is written in; 1, 2 or 3
     # sysmap-reviewed-with: v0.1.13 the stable release a maintainer last reviewed
                                     the map with, not its creation version
   A file without a declaration is read as legacy format 1 with the older, loose
-  metadata attachment. Every mounted file must carry the same format as the root
-  file, and a mount that mixes formats fails to load. Format 1 keeps the legacy
+  metadata attachment. Undeclared and explicit format 1 files are compatible;
+  format 2 and format 3 each require the same format throughout the mounted tree.
+  A mount that mixes these classes fails to load. Format 1 keeps the legacy
   data-flow inference described under "stores and data access". Run
   'sysmap check --refs', compare the map with the code and review this spec before
   recording a reviewed-with version; declarations do not prove the map matches the
   code. Old releases ignore these comments and cannot be relied on to reject
   unsupported future formats.
+  Format 3 inherits all format 2 rules below and adds vocabulary declarations and
+  node terms. Format 1/2 remain supported without migration; their '| terms:'
+  lines remain free text. To adopt vocabulary, explicitly migrate the entire
+  reachable map tree to 3 and register needed sources in each independently
+  checked child. Minimum intended CLI: v0.3.0-ul.1 or a later compatible version;
+  stable target v0.3.0. These are version targets, not evidence of a published
+  release. Check the isolated binary's version and vocab -h before use. Keep
+  prerelease tags out of sysmap-reviewed-with: it accepts stable releases only.
+
+vocabulary (format 3)
+  At column 0 after version headers (and system, if present), before the first flow:
+    vocab "sales.json"
+  On a node, indented exactly one level below it:
+    | terms: sales.cancel_order
+  A vocabulary path is double-quoted, without escapes or newlines, relative to the
+  declaring map first, then its repository root. Absolute paths, URLs, root escapes
+  and escaping symlinks fail. Only registered files load; canonical paths deduplicate.
+  Repeated terms lines merge unique IDs; terms cannot belong to an edge or flow.
+  Mount prefixes change node IDs, never context.term IDs. Reverse nodes are derived.
+
+  Each JSON source has schema: 1, context and terms (an array, possibly empty).
+  Fictional minimal source for sales.json:
+    {"schema":1,"context":{"id":"sales","language":"zh-CN",
+      "names":{"zh-CN":"销售","en":"Sales"},"description":"订单履约，不含退款。"},
+     "terms":[{"id":"cancel_order","names":{"zh-CN":"取消订单","en":"Cancel order"},
+       "aliases":{"zh-CN":["撤单"]},"definition":"停止尚未履约的订单继续履约。",
+       "exclusions":["取消不代表退款完成。"]}]}
+  Context requires id, language, names and a complete description of its scope.
+  Each term requires id, names and definition; optional fields are aliases
+  (language to string arrays), exclusions, examples, refs and caveats (string arrays),
+  and distinctions (objects with term: complete ID and note: required explanation).
+  IDs use ASCII letters/digits/_/- without dots; full IDs have exactly one dot.
+  Context IDs are unique across sources; term IDs are unique within their context.
+  names must include the authoritative language; language keys compare without case.
+  Prose (including scope, rules and examples) has one authoritative context.language;
+  canonical names and aliases may be multilingual. There is no --lang or automatic
+  translation. Equal names may identify different concepts: disambiguate by ID/scope.
+  Unknown/duplicate keys, duplicate equivalent language keys, bad types, null values,
+  empty actual strings and trailing JSON fail with source file/line/field diagnostics.
+  Missing optional fields mean empty collections. Definitions have no source length cap.
+  caveats require nonempty open: or unverified: text. distinctions and node terms
+  must resolve. refs use repository-root path[:line|#Symbol] rules, checked by --refs;
+  vocabulary refs never become touched-file code owners. A bad source fails the whole
+  load; serve retains its complete last-good map and vocabulary, not a mixed snapshot.
+
+  Read: sysmap vocab lists contexts with full descriptions; vocab sales lists terms;
+  vocab sales.cancel_order reads one complete core. A bare word selects a context,
+  not a guessed term. Search: vocab --find 撤单 --context sales, then read an exact ID.
+  --find and an exact selector are mutually exclusive; --context requires --find.
+  --part core|examples|aliases|refs|nodes requires an exact term ID (default core).
+  --page N is positive and only valid for directories/search/noncore parts.
+  Core contains full ID, context with complete description, canonical names, language,
+  definition, exclusions, distinctions, caveats and examples_count/aliases_count/
+  refs_count/node_count. Optional content is read only with its selected --part.
+  --full only removes capacity: same fields, same page, never all optional parts
+  or a whole-library export. Stop as soon as the selected core answers the question.
+
+  Directories, matches and optional parts have stable pages of at most 10 records.
+  Text and JSON stdout default to at most 1000 Unicode runes, including envelopes,
+  escaping and continuation hints; records are never shortened or split. Pages are
+  partitioned under the default budget even with --full; a single oversized record
+  occupies its own page. Same source/query/part/encoding means the same page identity;
+  text and JSON may differ, and edits require a fresh search. Oversized core/page:
+  exit 2, empty stdout, stderr gives the exact same selection plus --full to retry.
+  Page beyond the end is empty. Examples/refs use source order, aliases language-key
+  order then source order, nodes final map order; directories/matches sort by IDs.
+  Search is case-insensitive substring matching of IDs, names, aliases, context
+  description, definition, exclusions and distinction notes, not examples or refs.
+  A context-only match does not imply all its terms match. Candidates are not cores;
+  ambiguous names return all candidates, never an implicit first choice.
+  JSON envelope: schema=1, kind, items, page, next_page (number or null), total.
+  kind is contexts/terms/matches/term/examples/aliases/refs/nodes; core is one term
+  on page 1. Directories/search never include term definitions, even with --full.
+  Context items: id/names/language/description/term_count/node_count; term directory:
+  id/names; matches: type/id/names/matched_field (context adds description).
+  Part items: text (examples), language/name (aliases), ref (refs), id/title (nodes).
+  Valid reads, including no matches, exit 0; no match is not business absence.
+  Load/check/reference errors exit 1; invalid arguments, missing exact IDs or budget
+  overflow exit 2. Correct invalid input; fix invalid sources before retrying.
+  find retains node results plus term candidates and points to vocab --find;
+  show/impact show linked IDs/names, not copied definitions; find --caveats includes terms.
+
+  Edit only the JSON authority with maintenance permission, not a second definition
+  in nodes or project instructions. Rename with the same ID and retain old aliases;
+  splitting a concept needs new IDs and repaired node/distinction references. Run
+  check --refs and reread affected terms after edits. accept never rewrites JSON.
 
 kinds
   core  shared boundary, used across business nodes
@@ -86,6 +173,8 @@ metadata lines: | detail and @ refs
 reserved detail keywords (lowercase, no space before ':')
   cycle: unverified: open: scope: join: gateway: mirror:   belong to a node
   store: (format 2) belongs to a node; access: (format 2) belongs to an edge
+  Format 3 inherits these rules and reserves terms: on nodes for context.term IDs;
+  in format 1/2 terms: remains ordinary detail text. See spec vocab.
   unverified:/open: may also sit under an edge or a flow in format 2
   A reserved keyword on the wrong owner is an error. Another case or a space before
   the colon turns the line into plain text; 'check' warns about the near miss.
@@ -126,11 +215,12 @@ ext platform_pg "Postgres" : shared database
   the node it mounts, never to an id inside the mounted file: declare a local ext stub in
   the child and bind it here. 'sysmap find <word>' searches ids, titles, descriptions,
   detail lines and @ refs across the composed map. The mounted file must carry the same
-  format as the mounting map.
+  effective format as the mounting map: undeclared and explicit 1 are compatible;
+  2 and 3 are separate classes. Node prefixes never alter vocabulary context.term IDs.
 
 @ refs
   @ path[:line]      (all formats)
-  @ path#Symbol      (format 2)
+  @ path#Symbol      (format 2/3)
   The path is relative to the repository root: the nearest ancestor of the map file that
   contains .git, else the map file's own directory. Absolute paths, URLs and paths outside
   the root are refused, and symlinks must resolve inside it. path:line must not pass the
@@ -232,6 +322,7 @@ accepting a change
   Shared edge declarations are decided across surviving mount instances, not
   detached ones. If some surviving instances retain an edge and others remove it,
   accept fails before writes: adjust binds or split the shared source.
+  Vocabulary JSON is a read-only input to accept, never a rewritten map file.
 
 deliberate dependency cycles
   check warns once per group of nodes that depend on each other in a cycle. If the cycle
@@ -263,6 +354,8 @@ rules checked by 'sysmap check'
   error  unknown node in an edge or flow step, duplicate id, bad indent
          mount path missing, absolute or a URL; mount cycle; bad bind stub or target
          a mounted file in a different format than the mounting map
+         format 3: unreadable/unsafe vocabulary source, invalid schema or JSON fields,
+         duplicate vocabulary identities, unresolved node terms or distinctions
          store: with an empty description or on an edge; access: on a node, more than
          once, with a value other than read, write or readwrite, or into a non-store
          a reserved keyword that does not belong on its edge or flow owner
@@ -286,6 +379,7 @@ rules checked by 'sysmap check'
          checks), a line number must not pass the end
          of a regular file, and a #Symbol anchor must occur as a whole word in it.
          Successful anchors are reported with the lines they were found on.
+         Vocabulary refs obey the same path/anchor rules but never own touched files.
   --touched <files> also warns when a touched code file belongs to an unmarked node
          (missing ~) or is not covered by any @ ref in the map. --coverage reports only
          the uncovered case, so it can gate CI after 'accept'; it requires --touched.
@@ -298,7 +392,8 @@ command notes
   'sysmap impact <id...> [file]' is the what-if form: it marks nodes ~ in memory only.
   Human-readable output stops at 1000 characters and prints a notice; add --full to
   print all, or narrow the query. A selected 'sysmap spec <section>' prints whole;
-  check --refs prints its resolved #Symbol anchors first. --json output is never truncated, and
+  check --refs prints its resolved #Symbol anchors first. Map/check/impact JSON is complete;
+  vocab text and JSON instead follow the atomic 1000-rune core/page budget above, and
   running 'sysmap spec' with no section lists these names.
 
 viewer deep links (URL hash on sysmap serve / build page)
@@ -314,7 +409,7 @@ viewer deep links (URL hash on sysmap serve / build page)
 // keep the full format out of an agent's context until one is actually needed.
 const SpecIndex = `sysmap spec: the .smap file format, printed in sections.
 
-  example   version   kinds     structure  marks     metadata
+  example   version   vocab     kinds      structure marks     metadata
   keywords  stores    mount     refs       diagrams  tasks
   flows     outline   planning  accept     cycles
   caveats   gateways
@@ -333,6 +428,7 @@ type SpecSection struct {
 
 var specSectionTitles = []struct{ name, title string }{
 	{"version", "version declarations"},
+	{"vocab", "vocabulary (format 3)"},
 	{"kinds", "kinds"},
 	{"structure", "structure"},
 	{"marks", "marks on nodes and edges"},

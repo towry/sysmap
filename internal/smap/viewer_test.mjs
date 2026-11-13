@@ -397,3 +397,138 @@ test('scoped cards show outside link badge and active selection isolates connect
   assert.match(hoodNodes, /class="node core dim"[^>]*data-id="hub"/);
 });
 
+const vocabularyScript = readFileSync(new URL('./vocabulary.js', import.meta.url), 'utf8');
+function vocabularyRuntime(data, language = 'en', extra = {}) {
+  const r = runtime(language, extra);
+  vm.runInContext(vocabularyScript, r.context, {timeout: 1000});
+  const create = vm.runInContext('createVocabularyViewer', r.context);
+  return {...r, create, vocab: create(data, language)};
+}
+function vocabularyModel() {
+  const data = model([node('checkout', {title: 'Checkout <mock>', terms: ['sales.cancel_order']})]);
+  data.version = '123456abcdef';
+  data.vocabulary = [{schema: 1, context: {id: 'sales', language: 'zh-CN', names: {'zh-CN': '销售', en: 'Sales'}, description: '范围只包含虚构订单履约。'}, terms: [
+    {id: 'cancel_order', names: {'zh-CN': '取消订单', en: 'Cancel order'}, aliases: {'zh-CN': ['撤单'], en: ['Cancel purchase']},
+      definition: '停止虚构订单履约。' + '长定义。'.repeat(800) + '末尾限制。', exclusions: ['不代表退款完成。'],
+      distinctions: [{term: 'sales.refund', note: '退款处理款项，不处理履约。'}], caveats: ['unverified: 尚未核对'],
+      examples: ['example-only-needle'], refs: ['fictional.go#Ref-only-needle'], nodes: ['checkout']},
+    {id: 'refund', names: {'ZH-cn': '退款'}, definition: '退回款项。'},
+  ]}, {schema: 1, context: {id: 'billing', language: 'en', names: {en: 'Billing'}, description: 'Fictional billing scope.'}, terms: [
+    {id: 'stop', names: {en: 'Cancel order'}, definition: 'Stop a fictional invoice.', aliases: {'zh-CN': ['撤单']}},
+  ]}];
+  return data;
+}
+
+test('vocabulary search keeps ambiguous candidates, scopes deterministically and does not fan out context matches', () => {
+  const {vocab} = vocabularyRuntime(vocabularyModel());
+  const ids = (q, scope) => plain(vocab.search(q, scope).terms.map((e) => e.id));
+  assert.deepEqual(ids('撤单'), ['billing.stop', 'sales.cancel_order']);
+  assert.deepEqual(ids('CANCEL ORDER'), ['billing.stop', 'sales.cancel_order']);
+  assert.deepEqual(ids('撤单', 'sales'), ['sales.cancel_order']);
+  for (const q of ['sales.cancel_order', 'cancel purchase', '末尾限制', '不代表退款完成', '不处理履约']) assert.deepEqual(ids(q), ['sales.cancel_order']);
+  assert.deepEqual(ids('范围只包含'), []);
+  assert.deepEqual(plain(vocab.search('范围只包含').contexts.map((v) => v.context.id)), ['sales']);
+  assert.deepEqual(ids('example-only-needle'), []);
+  assert.deepEqual(ids('Ref-only-needle'), []);
+  assert.match(vocab.resultsHTML('missing'), /does not prove/);
+  assert.match(vocab.termHTML(''), /Choose a term/);
+  assert.doesNotMatch(vocab.termHTML(''), /Stop a fictional invoice/);
+});
+
+test('vocabulary renders canonical bilingual names without translating original prose; absent language falls back', () => {
+  const data = vocabularyModel();
+  for (const language of ['en', 'zh']) {
+    const {vocab} = vocabularyRuntime(data, language);
+    const panel = vocab.termHTML('sales.cancel_order');
+    for (const source of ['取消订单', 'Cancel order', 'sales.cancel_order', '销售', 'Sales', '停止虚构订单履约。', '末尾限制。', '不代表退款完成。', '退款处理款项，不处理履约。', 'unverified: 尚未核对']) assert.ok(panel.includes(source), source);
+    assert.match(panel, /Authoritative prose language|权威原文语言/);
+    assert.match(panel, /lang="zh-CN"/);
+    assert.match(panel, /data-vocab-term="sales.refund"/);
+    assert.match(panel, /data-vocab-node="checkout"/);
+    assert.match(panel, /Checkout &lt;mock&gt;/);
+    assert.match(panel, /<details><summary>(Aliases|别名)/);
+    assert.match(vocab.termHTML('sales.refund'), /退款/);
+    assert.match(vocab.nodeTerms(data.nodes[0]), /data-vocab-term="sales.cancel_order"/);
+    assert.equal(vocab.nodeTerms(node('unbound')), '');
+    assert.equal(vocab.canonical({'ZH-cn': '退款'}, 'zh-CN'), '退款');
+    assert.equal(vocab.canonical({'zh-CN': '取消订单', en: 'Cancel order'}, 'zh-CN'), language === 'en' ? 'Cancel order' : '取消订单');
+  }
+});
+
+test('vocabulary escapes every free-text field and never turns evidence into executable links', () => {
+  const data = vocabularyModel();
+  const attack = '<img src=x onerror="bad()"> & \'mock\'';
+  const v = data.vocabulary[0], term = v.terms[0];
+  v.context.names.en = attack; v.context.description = attack;
+  term.names.en = attack; term.definition = attack; term.aliases.en = [attack];
+  term.exclusions = [attack]; term.distinctions[0].note = attack;
+  term.caveats = ['open: ' + attack]; term.examples = [attack]; term.refs = ['javascript:' + attack];
+  const {vocab} = vocabularyRuntime(data);
+  for (const markup of [vocab.termHTML('sales.cancel_order'), vocab.resultsHTML(''), vocab.nodeTerms(data.nodes[0])]) {
+    assert.doesNotMatch(markup, /<img|<script|href="javascript:/);
+    assert.match(markup, /&lt;img/);
+    assert.match(markup, /&quot;bad\(\)&quot;/);
+  }
+});
+
+test('vocabulary mounted controller refreshes one snapshot, preserves search, signals stale and navigates nodes', () => {
+  // DOM sinks exercise the production controller; native dialog focus/layout is checked in-browser.
+  const elements = new Map(), listeners = new Map();
+  let focused = '', data = vocabularyModel(), disconnected = false, language = 'en', jumped = '';
+  const get = (id) => {
+    if (!elements.has(id)) elements.set(id, {id, value: '', attrs: {}, innerHTML: '', textContent: '', hidden: false, open: false, isConnected: true,
+      handlers: {}, setAttribute(key, value) { this.attrs[key] = value; },
+      insertBefore(child) { elements.set(child.id, child); }, appendChild(child) { elements.set(child.id, child); },
+      addEventListener(type, handler) { this.handlers[type] = handler; }, focus() { focused = this.id; }, scrollIntoView() {},
+      showModal() { this.open = true; }, close() { this.open = false; this.handlers.close?.(); }});
+    return elements.get(id);
+  };
+  let generated = 0;
+  const document = {getElementById: get, createElement: () => get(`generated-${++generated}`), body: get('body'),
+    addEventListener(type, handler) { listeners.set(type, handler); }};
+  const r = vocabularyRuntime(data, 'en', {document});
+  const mount = vm.runInContext('mountVocabularyViewer', r.context);
+  const ui = mount(() => data, () => language, () => disconnected, (id) => { jumped = id; });
+  const trigger = (dataset) => listeners.get('click')({target: {closest: (selector) =>
+    selector === '[data-vocab-term]' && dataset.vocabTerm || selector === '[data-vocab-node]' && dataset.vocabNode ? {dataset} : null}});
+  const button = get('vocabularyToggle');
+  assert.equal(button.attrs['aria-haspopup'], 'dialog');
+  button.handlers.click();
+  assert.equal(ui.isOpen(), true);
+  assert.equal(focused, 'vocabularySearch');
+  get('vocabularySearch').value = '撤单'; get('vocabularySearch').handlers.input();
+  assert.match(get('vocabularyResults').innerHTML, /billing.stop/);
+  assert.match(get('vocabularyResults').innerHTML, /sales.cancel_order/);
+  trigger({vocabTerm: 'sales.cancel_order'});
+  assert.equal(focused, 'vocabularyTerm');
+  assert.match(get('vocabularyTerm').innerHTML, /不代表退款完成/);
+  get('vocabularySearch').value = 'no such concept'; get('vocabularySearch').handlers.input();
+  assert.doesNotMatch(get('vocabularyTerm').innerHTML, /不代表退款完成/);
+  assert.match(get('vocabularyTerm').innerHTML, /Choose a term/);
+  get('vocabularySearch').value = '撤单'; get('vocabularySearch').handlers.input();
+  trigger({vocabTerm: 'sales.cancel_order'});
+  data = structuredClone(data); data.diags = [{level: 'error'}]; ui.render();
+  assert.equal(get('vocabularyStale').hidden, false);
+  assert.equal(get('vocabularySearch').value, '撤单');
+  assert.match(get('vocabularySnapshot').textContent, /123456abcdef/);
+  data.diags = []; disconnected = true; ui.render();
+  assert.equal(get('vocabularyStale').hidden, false);
+  disconnected = false; data.version = 'abcdef123456'; data.vocabulary[0].terms[0].definition = '更新后的完整定义。';
+  ui.render();
+  assert.equal(get('vocabularyStale').hidden, true);
+  assert.match(get('vocabularySnapshot').textContent, /abcdef123456/);
+  assert.match(get('vocabularyTerm').innerHTML, /更新后的完整定义/);
+  language = 'zh'; ui.render();
+  assert.equal(button.textContent, '业务词库');
+  assert.match(get('vocabularySnapshot').textContent, /快照/);
+  get('vocabularyContext').value = 'billing'; get('vocabularyContext').handlers.change();
+  assert.doesNotMatch(get('vocabularyResults').innerHTML, /sales.cancel_order/);
+  assert.match(get('vocabularyTerm').innerHTML, /请选择术语/);
+  trigger({vocabTerm: 'sales.cancel_order'});
+  data.vocabulary[0].terms.shift(); ui.render();
+  assert.match(get('vocabularyTerm').innerHTML, /已不包含该术语/);
+  trigger({vocabNode: 'checkout'});
+  assert.equal(jumped, 'checkout'); assert.equal(ui.isOpen(), false);
+  data.vocabulary = []; ui.render();
+  assert.equal(button.hidden, true);
+});

@@ -54,6 +54,7 @@ func Parse(src string) (*Model, []Diag) {
 	fileVersion := FileVersion{}
 	seenVersion := map[string]bool{}
 	contentStarted := false
+	modern := false
 
 	for i, raw := range strings.Split(src, "\n") {
 		ln := i + 1
@@ -72,10 +73,11 @@ func Parse(src string) (*Model, []Diag) {
 			seenVersion[key] = true
 			value = strings.TrimSpace(value)
 			if key == "sysmap-format" {
-				if value != "1" && value != "2" {
-					fail(ln, "unsupported or invalid sysmap format %q; this version supports formats 1 and 2", value)
+				if value != "1" && value != "2" && value != "3" {
+					fail(ln, "unsupported or invalid sysmap format %q; this version supports formats 1, 2 and 3", value)
 				}
 				fileVersion.Format = value
+				modern = value == "2" || value == "3"
 			} else {
 				if !releaseVersion.MatchString(value) {
 					fail(ln, "invalid sysmap reviewed version %q; expected a stable release such as v0.1.2", value)
@@ -108,26 +110,41 @@ func Parse(src string) (*Model, []Diag) {
 				fail(ln, "plan marks belong to edges, not flow steps")
 				continue
 			}
-			if fileVersion.Format != "2" {
+			if !modern {
 				fail(ln, "planned edges require # sysmap-format: 2")
 				continue
 			}
 		}
 
 		switch {
+		// A keyword may also be a node ID; valid edges and flow steps keep
+		// their existing grammar, including after a plan mark was stripped.
+		case (t == "vocab" || strings.HasPrefix(t, "vocab ")) && !edgeRe.MatchString(t):
+			ref := strings.TrimSpace(strings.TrimPrefix(t, "vocab"))
+			if fileVersion.Format != "3" || level != 0 || len(m.Flows) > 0 {
+				fail(ln, "vocab requires format 3 at the top level before the first flow")
+				continue
+			}
+			if len(ref) < 3 || ref[0] != '"' || ref[len(ref)-1] != '"' || strings.ContainsAny(ref[1:len(ref)-1], "\"\\\r\n") || strings.TrimSpace(ref[1:len(ref)-1]) == "" {
+				fail(ln, "vocab requires a non-empty double-quoted path without escapes")
+				continue
+			}
+			m.VocabDeclarations = append(m.VocabDeclarations, VocabDeclaration{Path: ref[1 : len(ref)-1], Line: ln})
+			stack, last = nil, nil
+			lastEdge = -1
 		case t[0] == '|' || t[0] == '@':
 			var details, refs *[]string
 			var detailLines, refLines *[]int
 			switch {
-			case flow >= 0 && level == 1 && len(m.Flows[flow].Steps) == 0 && fileVersion.Format == "2":
+			case flow >= 0 && level == 1 && len(m.Flows[flow].Steps) == 0 && modern:
 				f := &m.Flows[flow]
 				details, refs, detailLines, refLines = &f.Detail, &f.Refs, &f.DetailLines, &f.RefLines
 			case flow >= 0:
 				fail(ln, "flow metadata requires format 2 and must precede the first step; step metadata is not supported")
 				continue
-			case last != nil && (fileVersion.Format != "2" || level == stack[len(stack)-1].level+1):
+			case last != nil && (!modern || level == stack[len(stack)-1].level+1):
 				details, refs, detailLines, refLines = &last.Detail, &last.Refs, &last.DetailLines, &last.RefLines
-			case lastEdge >= 0 && fileVersion.Format == "2" && level == lastEdgeLevel+1:
+			case lastEdge >= 0 && modern && level == lastEdgeLevel+1:
 				e := &m.Edges[lastEdge]
 				details, refs, detailLines, refLines = &e.Detail, &e.Refs, &e.DetailLines, &e.RefLines
 			default:
@@ -136,6 +153,28 @@ func Parse(src string) (*Model, []Diag) {
 			}
 			if t[0] == '|' {
 				value := strings.TrimPrefix(strings.TrimPrefix(t, "|"), " ")
+				if key, refs, ok := strings.Cut(value, ":"); fileVersion.Format == "3" && ok && key == "terms" {
+					if last == nil || details != &last.Detail {
+						fail(ln, "terms: is only allowed on nodes")
+						continue
+					}
+					for _, ref := range strings.Split(refs, ",") {
+						ref = strings.TrimSpace(ref)
+						if !vocabFullID.MatchString(ref) {
+							fail(ln, "terms: invalid full term ID %q", ref)
+							continue
+						}
+						seen := false
+						for _, prior := range last.Terms {
+							seen = seen || prior.ID == ref
+						}
+						if !seen {
+							last.Terms = append(last.Terms, TermReference{ID: ref, Line: ln})
+						}
+					}
+				}
+				// Retain all metadata locations, including repeated terms lines,
+				// so accept can remove a declaration's complete source subtree.
 				*details = append(*details, value)
 				*detailLines = append(*detailLines, ln)
 			} else if ref := strings.TrimSpace(t[1:]); ref != "" {
@@ -173,7 +212,7 @@ func Parse(src string) (*Model, []Diag) {
 
 		case sysRe.MatchString(t):
 			s := sysRe.FindStringSubmatch(t)
-			if level != 0 || m.Title != "" {
+			if level != 0 || m.Title != "" || len(m.VocabDeclarations) > 0 {
 				fail(ln, "`system` appears once, at the top level")
 				continue
 			}
@@ -200,7 +239,7 @@ func Parse(src string) (*Model, []Diag) {
 		case nodeRe.MatchString(t):
 			p := nodeRe.FindStringSubmatch(t)
 			n := &Node{Mark: p[1], Kind: Kind(p[2]), ID: p[3], Title: p[4], Desc: p[5], Line: ln}
-			if n.Mark == "-" && fileVersion.Format != "2" {
+			if n.Mark == "-" && !modern {
 				fail(ln, "node removal requires # sysmap-format: 2")
 				continue
 			}

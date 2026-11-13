@@ -401,6 +401,9 @@ func (m *Model) ShowWithTasks(id string, ownTasks map[string][]Task) (string, er
 	if n.Desc != "" {
 		fmt.Fprintf(&b, "%s\n", n.Desc)
 	}
+	if terms := m.nodeTermNames(n); len(terms) > 0 {
+		fmt.Fprintf(&b, "terms: %s\n", strings.Join(terms, ", "))
+	}
 	for _, d := range n.Detail {
 		fmt.Fprintf(&b, "  | %s\n", d)
 	}
@@ -535,7 +538,7 @@ func (m *Model) ShowPlanned(ownTasks map[string][]Task) string {
 // Find lists every node whose id, title, description, detail line or @ reference contains query,
 // ignoring case: the qualified id, kind, title and where it is declared, one per line.
 // The first matching description, detail, @ reference or title follows, clipped around the match.
-func (m *Model) Find(query string) string {
+func (m *Model) findNodes(query string) string {
 	q := strings.ToLower(query)
 	var b strings.Builder
 	for _, id := range m.Order {
@@ -610,6 +613,17 @@ func (m *Model) FindCaveats() string {
 		}
 		for _, caveat := range caveats {
 			fmt.Fprintf(&b, "  %s\n", caveat)
+		}
+	}
+	for _, v := range m.Vocabulary {
+		for _, term := range v.Terms {
+			if len(term.Caveats) == 0 {
+				continue
+			}
+			fmt.Fprintf(&b, "[term] %s.%s %s\n", v.Context.ID, term.ID, where(v.File, term.Line))
+			for _, caveat := range term.Caveats {
+				fmt.Fprintf(&b, "  %s\n", caveat)
+			}
 		}
 	}
 	return b.String()

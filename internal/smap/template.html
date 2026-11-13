@@ -1097,7 +1097,7 @@ function joinBox(n) {
 }
 
 function renderDetail() {
-  const el = $("detail");
+  /*__VOCAB_RENDER__*/const el = $("detail");
   const n = byId.get(state.sel);
   if (state.flow && !n) {
     const f = D.flows.find((x) => x.id === state.flow);
@@ -1400,7 +1400,7 @@ document.addEventListener("click", (ev) => {
   if (t.closest("#viewport") && !t.closest(".node") && !state.diagram) { state.sel = ""; renderAll(); }
 });
 document.addEventListener("keydown", (ev) => {
-  const typing = document.activeElement.tagName === "INPUT";
+  /*__VOCAB_KEYS__*/const typing = document.activeElement.tagName === "INPUT";
   if (ev.altKey && (ev.key === "ArrowLeft" || ev.key === "ArrowRight")) { ev.preventDefault(); try { ev.key === "ArrowLeft" ? history.back() : history.forward(); } catch (e) {} return; }
   if (!typing && (ev.key === "+" || ev.key === "=")) { zoomBy(1.25); return; }
   if (!typing && (ev.key === "-" || ev.key === "_")) { zoomBy(0.8); return; }
@@ -1469,7 +1469,7 @@ renderAll();
 if (document.body.dataset.live) {
   setInterval(async () => {
     try {
-      const d = await (await fetch("/data.json", {cache: "no-store"})).json();
+      const d = await (await fetch("/data.json", {cache: "no-store"})).json();/*__VOCAB_LIVE__*/
       // A map that gains its first diagram needs the renderer, which is only in the page that was served with one.
       if (d.nodes.some((n) => (n.diagrams || []).length) && typeof pele === "undefined") { location.reload(); return; }
       if (connectionLost || d.version !== D.version || d.programVersion !== D.programVersion || JSON.stringify(d.diags) !== JSON.stringify(D.diags) || JSON.stringify(d.fileVersions) !== JSON.stringify(D.fileVersions)) { connectionLost = false; setData(d); renderAll(); }

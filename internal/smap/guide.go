@@ -4,6 +4,16 @@ package smap
 // The external using-sysmap skill points here instead of duplicating CLI contracts.
 const Guide = `Sysmap agent workflow
 
+UL quick use / 领域沟通 (format 3): verify sysmap version and vocab -h first.
+Known concept ID: sysmap vocab sales.cancel_order. Unknown word in a known scope:
+sysmap vocab --find 撤单 --context sales, then read the exact context.term ID.
+Unknown scope: sysmap vocab lists context descriptions; do not preload the sidecar.
+Stop when the complete core answers the question. Read --part examples|aliases|refs|nodes
+only as needed. --full retries the same core/page and fields, not the whole library.
+No match is not business absence; try another name/scope or ask. Names/aliases can be
+multilingual; prose has one authoritative language. Preserve exclusions when answering.
+Project instructions store only the CLI/map entry, not copied definitions. See spec vocab.
+
 1. Read the repository's instructions and the code before editing its map. Run
    sysmap outline, then sysmap show <id...> and sysmap find <query> to inspect
    the relevant boundaries. Use sysmap spec for this binary's exact syntax; with
@@ -13,10 +23,10 @@ const Guide = `Sysmap agent workflow
    In the convergence section, check whether one fact has several sources or
    several writers before adding or moving an edge.
 2. Keep nodes at architectural boundaries; use core for genuinely shared code,
-   biz for business-specific code and ext for outside systems. In format 2 maps,
+   biz for business-specific code and ext for outside systems. In format 2/3 maps,
    declare data holders with '| store: <description>' and say what each edge does
    with '| access: read|write|readwrite'; an edge without access stays an ordinary
-   dependency. Record evidence with @ refs (@ path#Symbol in format 2). Mark
+   dependency. Record evidence with @ refs (@ path#Symbol in format 2/3). Mark
    unverified claims with unverified: and questions with open:.
    Declare external providers as ext nodes and draw each caller's actual dependency,
    including its trigger or method. For independently fed stores, verify scope and
@@ -25,7 +35,7 @@ const Guide = `Sysmap agent workflow
    consumer actually reads a store.
 3. Before implementation, run 'sysmap impact <id...> [file]' on the nodes the
    change will edit: it overlays ~ in memory, keeps existing +, ~ and - marks and
-   writes nothing. Then mark additions +, changes ~, and (format 2) removals -
+   writes nothing. Then mark additions +, changes ~, and (format 2/3) removals -
    plus planned edges with + and -, and run sysmap impact again. Review existing
    dependents and flows, not just planned nodes. Before coding, run check --refs and
    check --touched <files> on the planned write surface. If the reach is wider than
@@ -47,5 +57,9 @@ const Guide = `Sysmap agent workflow
    Accept only after the change ships; remove the temporary tasks file afterward.
 6. Before updating sysmap-reviewed-with, read upgrade guidance, compare the map
    against the code and review the relevant sysmap spec sections. Version metadata
-   is not proof of accuracy.
+   is not proof of accuracy. Format 3 needs v0.3.0-ul.1 or a later compatible binary
+   (planned stable v0.3.0); do not record a prerelease in sysmap-reviewed-with.
+   Keep IDs when renaming a concept, put old names in aliases, edit only the JSON
+   source and run check --refs; reread affected terms. Split concepts into new IDs
+   and repair node/distinction references. accept never rewrites vocabulary JSON.
 `

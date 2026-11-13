@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -21,6 +22,8 @@ const usage = `sysmap: a system map an agent can maintain and a person can brows
   sysmap show --planned [file] [--full]        zoom into every planned (+, ~ or -) node in one shot
   sysmap find <query> [file] [--full]          search ids, titles, descriptions, details and @ refs
   sysmap find --caveats [file] [--full]        list node, edge and flow caveats
+  sysmap vocab [context|context.term] [file] [--find query] [--context id]
+               [--part core|examples|aliases|refs|nodes] [--page N] [--json] [--full]
   sysmap check [file] [--refs] [--strict] [--json] [--full]  validate rules and references
   sysmap check [file] --touched files [--coverage]  check planned ownership or CI coverage
   sysmap impact [id...] [file] [--json] [--full]  inspect planned changes or an in-memory what-if
@@ -36,6 +39,7 @@ file ends in .smap or contains a /; any other word is a node id (for find, the q
 A node id is local to its file and may not contain a dot; a mounted node is addressed as
 <mount>.<id>, and a bind target may be dotted. file defaults to $SYSMAP_FILE, system.smap,
 then .sysmap/system.smap. Use ./path for an ambiguous extensionless impact filename.
+For vocab, context.term takes priority; use ./name.smap for an ambiguous map filename.
 --refs resolves @ path[:line] (format 2 also supports @ path#Symbol) from the nearest ancestor of the
 map file that contains .git, or from the map file's own directory. --touched <files> on
 check warns when a changed code file is not covered by a planned owner. --coverage
@@ -44,7 +48,9 @@ checks ownership without plan marks; --strict fails on warnings; --json prints o
 it is never read without the flag and never changes the .smap.
 Human-readable output stops at 1000 characters with a notice; add --full to print all,
 or narrow the query (outline <id>, show <id>). A selected 'sysmap spec <section>'
-prints whole; check --refs starts with resolved #Symbol anchors. --json is never truncated.
+prints whole; check --refs starts with resolved #Symbol anchors. Map/check/impact JSON is complete.
+vocab text and JSON use atomic pages of at most 10 items and 1000 characters; --full
+only removes the capacity limit for the same core/page, never expands optional parts.
 `
 
 // outputLimit is how much human-readable output a command prints before it stops
@@ -55,12 +61,13 @@ const outputLimit = 1000
 // allowedFlags is the single source of truth for which flags each command
 // accepts. Every flag is registered on the FlagSet so parsing keeps normal flag
 // semantics (values and "--"); -h and the misplaced-flag error filter this table.
-var commandOrder = []string{"outline", "show", "find", "check", "impact", "accept", "build", "serve", "json", "spec", "guide", "version"}
+var commandOrder = []string{"outline", "show", "find", "vocab", "check", "impact", "accept", "build", "serve", "json", "spec", "guide", "version"}
 
 var allowedFlags = map[string][]string{
 	"outline": {"d", "no-convergence", "full"},
 	"show":    {"planned", "tasks", "full"},
 	"find":    {"caveats", "full"},
+	"vocab":   {"find", "context", "part", "page", "json", "full"},
 	"check":   {"refs", "touched", "tasks", "json", "strict", "coverage", "full"},
 	"impact":  {"json", "tasks", "full"},
 	"accept":  {},
@@ -86,7 +93,7 @@ func run(args []string) int {
 	}
 
 	switch cmd {
-	case "outline", "show", "find", "check", "impact", "accept", "build", "serve", "json", "spec", "guide", "version":
+	case "outline", "show", "find", "vocab", "check", "impact", "accept", "build", "serve", "json", "spec", "guide", "version":
 	default:
 		return fail("unknown command %q\n\n%s", cmd, usage)
 	}
@@ -108,6 +115,11 @@ func run(args []string) int {
 	fs.BoolVar(&planned, "planned", false, "show all planned (+ and ~) nodes")
 	fs.StringVar(&tasks, "tasks", "", "tasks checklist file")
 	fs.BoolVar(&full, "full", false, "print all output instead of stopping at 1000 characters")
+	vocabFind, context, part, page := "", "", "core", 1
+	fs.StringVar(&vocabFind, "find", "", "search vocabulary")
+	fs.StringVar(&context, "context", "", "restrict vocabulary search to a context")
+	fs.StringVar(&part, "part", "core", "vocabulary content selection")
+	fs.IntVar(&page, "page", 1, "vocabulary page")
 	var touched stringListFlag
 	fs.Var(&touched, "touched", "touched code files (comma- or whitespace-separated)")
 	positional, err := parseInterleaved(fs, rest)
@@ -126,7 +138,11 @@ func run(args []string) int {
 		flagError = fmt.Sprintf("--%s is only supported by %s", f.Name, strings.Join(commandsWithFlag(f.Name), ", "))
 	})
 	if flagError != "" {
-		return fail("%s", flagError)
+		code := fail("%s", flagError)
+		if cmd == "vocab" {
+			return 2
+		}
+		return code
 	}
 	if coverage && len(touched) == 0 {
 		return fail("--coverage requires --touched")
@@ -142,6 +158,9 @@ func run(args []string) int {
 	var ids, words []string
 	for _, p := range positional {
 		isMapArg := strings.HasSuffix(p, ".smap") || strings.Contains(p, "/")
+		if cmd == "vocab" && regexp.MustCompile(`^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$`).MatchString(p) {
+			isMapArg = false // sales.smap is a term; use ./sales.smap for a map.
+		}
 		if cmd == "find" && !caveats {
 			isMapArg = file == "" && strings.HasSuffix(p, ".smap") && len(positional) > 1
 		}
@@ -155,7 +174,11 @@ func run(args []string) int {
 		case id == "" && !isMapArg:
 			id = p
 		default:
-			return fail("unexpected argument %q", p)
+			code := fail("unexpected argument %q", p)
+			if cmd == "vocab" {
+				return 2
+			}
+			return code
 		}
 	}
 	query := strings.Join(words, " ")
@@ -169,11 +192,37 @@ func run(args []string) int {
 		}
 	} else if cmd == "show" && planned && len(ids) > 0 {
 		return fail("show --planned takes no node id")
-	} else if cmd != "show" && cmd != "outline" && cmd != "impact" && id != "" {
+	} else if cmd != "show" && cmd != "outline" && cmd != "impact" && cmd != "vocab" && id != "" {
 		if file != "" {
 			return fail("unexpected argument %q", id)
 		}
 		file, id = id, ""
+	}
+	if cmd == "vocab" {
+		invalid := page < 1 || (vocabFind != "" && id != "") || (context != "" && vocabFind == "")
+		switch part {
+		case "core", "examples", "aliases", "refs", "nodes":
+		default:
+			invalid = true
+		}
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name == "find" && strings.TrimSpace(vocabFind) == "" {
+				invalid = true
+			}
+			if f.Name == "part" && !strings.Contains(id, ".") {
+				invalid = true
+			}
+			if f.Name == "context" && context == "" {
+				invalid = true
+			}
+			if f.Name == "page" && strings.Contains(id, ".") && part == "core" {
+				invalid = true
+			}
+		})
+		if invalid {
+			fmt.Fprintln(os.Stderr, "sysmap: invalid vocab selector/flags; use vocab --help")
+			return 2
+		}
 	}
 	path, err := smap.Resolve(file)
 	if err != nil {
@@ -258,6 +307,13 @@ func run(args []string) int {
 	}
 
 	switch cmd {
+	case "vocab":
+		result := m.Vocab(smap.VocabQuery{Selector: id, Find: vocabFind, Context: context, Part: part, Page: page, JSON: asJSON, Full: full, MapPath: path})
+		if result.Error != "" {
+			fmt.Fprintln(os.Stderr, "sysmap: "+result.Error)
+		}
+		fmt.Print(result.Output)
+		return result.Code
 	case "check":
 		var report strings.Builder
 		for _, r := range resolvedRefs {
@@ -297,7 +353,7 @@ func run(args []string) int {
 		if caveats {
 			writeOutput(os.Stdout, m.FindCaveats(), full)
 		} else {
-			result := m.Find(query)
+			result := m.FindOutput(query, full)
 			if result == "" {
 				fmt.Fprintf(os.Stderr, "no match for %q\n", query)
 			}

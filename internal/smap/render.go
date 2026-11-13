@@ -46,6 +46,12 @@ var taskBadgeCSS string
 //go:embed taskbadge.js
 var taskBadgeJS string
 
+//go:embed vocabulary.css
+var vocabularyCSS string
+
+//go:embed vocabulary.js
+var vocabularyJS string
+
 type jsonDiagram struct {
 	Path string `json:"path"`
 	Text string `json:"text"`
@@ -79,6 +85,7 @@ type jsonNode struct {
 	StoreJoin *StoreJoin    `json:"storeJoin,omitempty"`
 	Progress  *jsonProgress `json:"progress,omitempty"`
 	Tasks     []jsonTask    `json:"tasks,omitempty"`
+	Terms     []string      `json:"terms,omitempty"`
 }
 
 type jsonEdge struct {
@@ -126,6 +133,7 @@ type viewData struct {
 	Diags          []Diag        `json:"diags"`
 	ProgramVersion string        `json:"programVersion"`
 	FileVersions   []FileVersion `json:"fileVersions"`
+	Vocabulary     []*Vocabulary `json:"vocabulary,omitempty"`
 }
 
 // JSON is the model as the page and `sysmap json` consume it. The model must have
@@ -144,6 +152,7 @@ func (m *Model) JSONWithTasks(source string, tasks *TaskOverlay, diags []Diag) [
 	sum := sha256.Sum256([]byte(versionSource))
 	v := viewData{Title: m.Title, Desc: m.Desc, Version: hex.EncodeToString(sum[:6]),
 		Nodes: []jsonNode{}, Edges: []jsonEdge{}, Flows: []jsonFlow{}, Impact: m.Impact(), Diags: diags, ProgramVersion: ProgramVersion, FileVersions: append([]FileVersion{}, m.FileVersions...)}
+	v.Vocabulary = m.Vocabulary
 	for i := range v.FileVersions {
 		v.FileVersions[i].Advice = v.FileVersions[i].Guidance()
 	}
@@ -168,6 +177,9 @@ func (m *Model) JSONWithTasks(source string, tasks *TaskOverlay, diags []Diag) [
 		}
 		if ts := own[id]; len(ts) > 0 {
 			jn.Tasks = jsonTasks(ts)
+		}
+		for _, term := range n.Terms {
+			jn.Terms = append(jn.Terms, term.ID)
 		}
 		v.Nodes = append(v.Nodes, jn)
 	}
@@ -247,6 +259,17 @@ func (m *Model) HTMLWithTasks(source string, tasks *TaskOverlay, diags []Diag, l
 		badges += "<style>" + taskBadgeCSS + "</style><script>" + taskBadgeJS + "</script>"
 		taskBadge, taskDetail = "${taskBadge(n)}", "${taskDetail(n)}"
 	}
+	vocabRender, vocabKeys, vocabLive := "", "", ""
+	if len(m.Vocabulary) > 0 {
+		badges += "<style>" + vocabularyCSS + "</style><script>" + vocabularyJS + "</script>"
+		vocabRender = `if (!vocabularyUI) vocabularyUI = mountVocabularyViewer(() => D, () => language, () => connectionLost, (id) => { reveal(id); renderAll(); }); vocabularyUI.render();`
+		vocabKeys = `if (vocabularyUI && vocabularyUI.isOpen()) return;`
+		taskDetail += "${vocabularyUI.nodeTerms(n)}"
+	}
+	if live {
+		// Like the first Mermaid diagram, the first vocabulary needs its conditional assets.
+		vocabLive = `if ((d.vocabulary || []).length && typeof mountVocabularyViewer === "undefined") { location.reload(); return; }`
+	}
 	// One pass, so text inserted for one placeholder is never scanned for another.
 	return []byte(strings.NewReplacer(
 		"__TITLE__", html.EscapeString(title),
@@ -258,6 +281,9 @@ func (m *Model) HTMLWithTasks(source string, tasks *TaskOverlay, diags []Diag, l
 		"__DIAG_BADGE__", diagBadge,
 		"__TASK_BADGE__", taskBadge,
 		"__TASK_DETAIL__", taskDetail,
+		"/*__VOCAB_RENDER__*/", vocabRender,
+		"/*__VOCAB_KEYS__*/", vocabKeys,
+		"/*__VOCAB_LIVE__*/", vocabLive,
 		"__DATA__", string(m.JSONWithTasks(source, tasks, diags)),
 	).Replace(template))
 }

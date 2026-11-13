@@ -1,0 +1,12 @@
+flowchart TB
+    approved[用户批准一次 prerelease 发布] --> input[distribution 接收唯一标签和完整源码 SHA]
+    input --> main{源码提交已合入私有 main 且 CI 成功?}
+    main -->|否| stop[停止，不发布或替换已有资产]
+    main -->|是| build[GoReleaser snapshot 构建四平台产物]
+    build --> checks{版本、校验和、资产白名单通过?}
+    checks -->|否| stop
+    checks -->|是| publish[public prerelease: true / latest: false]
+    publish --> isolated[install.sh 安装到独立目录，显式运行该二进制]
+    isolated --> pilot{真实项目分支试点通过?}
+    pilot -->|否| rollback[停止使用试验二进制，仅撤回试点自己的文件变更]
+    pilot -->|是| evidence[记录测量与业务复核，再申请稳定发布]

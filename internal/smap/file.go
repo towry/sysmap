@@ -41,6 +41,7 @@ func loadSources(path string, sources map[string]string) (string, *Model, []Diag
 	}
 	abs, _ := filepath.Abs(path)
 	l.expand(m, []string{abs})
+	l.loadVocabulary(m)
 	// Flows, cycles, store joins, gateways and mirrors are decided on the composed model, after every bind has been applied.
 	l.diags = append(l.diags, m.checkFlows()...)
 	l.diags = append(l.diags, m.checkCycles()...)
@@ -49,6 +50,7 @@ func loadSources(path string, sources map[string]string) (string, *Model, []Diag
 	l.diags = append(l.diags, m.checkMirrors()...)
 	l.diags = append(l.diags, m.checkAccess()...)
 	l.diags = append(l.diags, m.checkPlan()...)
+	l.diags = append(l.diags, m.checkVocabulary()...)
 	return l.source(m), m, l.finish(m), nil
 }
 
@@ -66,6 +68,9 @@ func (l *loader) source(m *Model) string {
 	for _, d := range l.diagrams {
 		fmt.Fprintf(&b, "\n# diagram: %s\n%s\n", d.path, d.text)
 	}
+	for _, v := range l.vocabSources {
+		fmt.Fprintf(&b, "\n# vocabulary: %s\n%s\n", v.path, v.text)
+	}
 	return b.String()
 }
 
@@ -75,6 +80,11 @@ func (l *loader) finish(m *Model) []Diag {
 	order := map[string]int{}
 	for i, f := range m.Files {
 		order[f] = i
+	}
+	for _, d := range l.diags {
+		if _, exists := order[d.File]; !exists {
+			order[d.File] = len(order)
+		}
 	}
 	seen := map[Diag]bool{}
 	var out []Diag
@@ -92,7 +102,9 @@ func (l *loader) finish(m *Model) []Diag {
 	})
 	if l.single(m) {
 		for i := range out {
-			out[i].File = ""
+			if out[i].File == m.Files[0] {
+				out[i].File = ""
+			}
 		}
 	}
 	return out

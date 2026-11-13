@@ -179,6 +179,8 @@ func TestTaskSourceChangesTheVersion(t *testing.T) {
 func TestViewerWithoutTasksKeepsTheExactBaseline(t *testing.T) {
 	m := mustParse(t, shop)
 	page := m.HTML("src", nil, false)
+	// Vocabulary hooks disappear completely for an ordinary offline map. The
+	// template changed, but these baseline bytes and their SHA256 must not change.
 	if len(page) != 170984 || fmt.Sprintf("%x", sha256.Sum256(page)) != "6eb9e76196a3ad70f5ac29d9926d499c04fb5e399574e6442866bb0be40dfe6c" {
 		t.Fatalf("no-tasks page changed: len=%d sha=%x", len(page), sha256.Sum256(page))
 	}
@@ -203,5 +205,73 @@ func TestLoadTasksCarriesTheFileAndLine(t *testing.T) {
 	}
 	if _, _, _, err := LoadTasks(filepath.Join(dir, "missing.md")); err == nil {
 		t.Fatal("missing tasks file must be an error")
+	}
+}
+
+func TestVocabularyViewerUsesLoadedSnapshot(t *testing.T) {
+	dir := t.TempDir()
+	mapSource := "# sysmap-format: 3\nvocab \"sales.json\"\nbiz checkout \"Checkout\"\n  | terms: sales.cancel_order\n"
+	vocabSource := `{"schema":1,"context":{"id":"sales","language":"zh-CN","names":{"zh-CN":"销售","en":"Sales"},"description":"虚构订单的范围。"},"terms":[{"id":"cancel_order","names":{"zh-CN":"取消订单","en":"Cancel order"},"aliases":{"zh-CN":["撤单"]},"definition":"停止虚构订单履约。 </script><script>bad()</script>","exclusions":["不代表退款完成。"],"distinctions":[{"term":"sales.refund","note":"退款处理款项。"}],"caveats":["unverified: 尚未核实"]},{"id":"refund","names":{"zh-CN":"退款"},"definition":"退回虚构款项。"}]}`
+	for name, source := range map[string]string{"shop.smap": mapSource, "sales.json": vocabSource} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(source), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	source, m, diags, err := Load(filepath.Join(dir, "shop.smap"))
+	if err != nil || HasErrors(diags) {
+		t.Fatalf("load: %v, %+v", err, diags)
+	}
+	var data viewData
+	js := m.JSON(source, diags)
+	if err := json.Unmarshal(js, &data); err != nil {
+		t.Fatal(err)
+	}
+	if len(data.Vocabulary) != 1 || len(data.Vocabulary[0].Terms) != 2 || data.Vocabulary[0].Terms[0].Definition != m.Vocabulary[0].Terms[0].Definition {
+		t.Fatalf("vocabulary projection = %+v", data.Vocabulary)
+	}
+	if len(data.Nodes[0].Terms) != 1 || data.Nodes[0].Terms[0] != "sales.cancel_order" || strings.Join(data.Vocabulary[0].Terms[0].Nodes, ",") != "checkout" {
+		t.Fatalf("node associations = %+v / %+v", data.Nodes, data.Vocabulary[0].Terms[0].Nodes)
+	}
+	sum := sha256.Sum256([]byte(source))
+	if data.Version != fmt.Sprintf("%x", sum[:6]) {
+		t.Fatalf("snapshot version %s does not hash the complete loaded source", data.Version)
+	}
+	page := string(m.HTML(source, diags, false))
+	for _, want := range []string{"function mountVocabularyViewer", "#vocabularyDrawer", "vocabularyUI.render();", "${vocabularyUI.nodeTerms(n)}", string(js)} {
+		if !strings.Contains(page, want) {
+			t.Errorf("vocabulary HTML missing %q", want)
+		}
+	}
+	for _, unwanted := range []string{"__VOCAB_", "</script><script>bad()"} {
+		if strings.Contains(page, unwanted) {
+			t.Errorf("vocabulary HTML leaked %q", unwanted)
+		}
+	}
+	// Node.File and fileVersions already expose map locations. Only vocabulary
+	// internals (source paths and diagnostic offsets) are outside the wire contract.
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(js, &raw); err != nil {
+		t.Fatal(err)
+	}
+	for _, unwanted := range []string{dir, `"file"`, `"mapFile"`, `"lines"`, `"line"`, `"MapFile"`, `"Lines"`, `"Line"`} {
+		if strings.Contains(string(raw["vocabulary"]), unwanted) {
+			t.Errorf("vocabulary JSON leaked %q", unwanted)
+		}
+	}
+	// Tasks and vocabulary compose; neither overlay replaces the other's hook.
+	withTasks := string(m.HTMLWithTasks(source, &TaskOverlay{Source: "todo"}, diags, false))
+	if !strings.Contains(withTasks, "${taskDetail(n)}${vocabularyUI.nodeTerms(n)}") {
+		t.Fatal("task and vocabulary details do not compose")
+	}
+	plain := mustParse(t, shop)
+	for _, payload := range []string{string(plain.HTML("src", nil, false)), string(plain.JSON("src", nil))} {
+		if strings.Contains(payload, "vocabulary") || strings.Contains(payload, `"terms"`) {
+			t.Fatal("plain map includes vocabulary assets or data")
+		}
+	}
+	// First registration on a live plain map reloads to acquire conditional assets.
+	live := string(plain.HTML("src", nil, true))
+	if !strings.Contains(live, `if ((d.vocabulary || []).length && typeof mountVocabularyViewer === "undefined") { location.reload(); return; }`) || strings.Contains(live, "function mountVocabularyViewer") {
+		t.Fatal("live plain map must detect first vocabulary without embedding its assets")
 	}
 }
