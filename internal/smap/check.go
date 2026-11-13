@@ -38,7 +38,7 @@ func (m *Model) checkVocabulary() []Diag {
 			for j, distinction := range term.Distinctions {
 				if terms[distinction.Term] == nil {
 					address := fmt.Sprintf("terms[%d].distinctions[%d].term", i, j)
-					diags = append(diags, Diag{File: v.File, Line: v.Lines[address], Level: "error", Msg: fmt.Sprintf("vocabulary %s: unknown term %q", address, distinction.Term)})
+					diags = append(diags, Diag{File: v.File, Line: v.Lines[address], Level: "error", Msg: fmt.Sprintf("vocabulary %s: unknown term %q in the selected map and its mounts; check the composed root map's vocab registrations or correct the term ID", address, distinction.Term)})
 				}
 			}
 		}
@@ -50,7 +50,7 @@ func (m *Model) checkVocabulary() []Diag {
 		n := m.Nodes[id]
 		for _, ref := range n.Terms {
 			if terms[ref.ID] == nil {
-				diags = append(diags, Diag{File: n.File, Line: ref.Line, Level: "error", Msg: fmt.Sprintf("terms: on node %q refers to unknown term %q", id, ref.ID)})
+				diags = append(diags, Diag{File: n.File, Line: ref.Line, Level: "error", Msg: fmt.Sprintf("terms: on node %q refers to unknown term %q in the selected map and its mounts; check the composed root map's vocab registrations or correct the term ID", id, ref.ID)})
 			}
 		}
 	}
