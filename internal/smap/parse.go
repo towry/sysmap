@@ -161,7 +161,7 @@ func Parse(src string) (*Model, []Diag) {
 					for _, ref := range strings.Split(refs, ",") {
 						ref = strings.TrimSpace(ref)
 						if !vocabFullID.MatchString(ref) {
-							fail(ln, "terms: invalid full term ID %q", ref)
+							fail(ln, "terms: invalid full term ID %q; use comma-separated IDs or repeat terms: lines", ref)
 							continue
 						}
 						seen := false

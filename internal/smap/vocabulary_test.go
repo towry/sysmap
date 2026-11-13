@@ -370,6 +370,10 @@ func TestVocabularyFormatCompatibilityAndGrammar(t *testing.T) {
 			t.Fatalf("format %q accepted vocab", format)
 		}
 	}
+	_, diags := Parse("# sysmap-format: 3\ncore checkout\n  | terms: shop.return shop.refund\n")
+	if len(diags) != 1 || diags[0].Line != 3 || !strings.Contains(diags[0].Msg, "comma-separated") || !strings.Contains(diags[0].Msg, "repeat terms:") {
+		t.Fatalf("space-separated terms need actionable recovery: %+v", diags)
+	}
 	for _, source := range []string{
 		"vocab shop.json", "vocab \"\"", `vocab "a\b.json"`,
 		"core checkout\n  vocab \"shop.json\"", "vocab \"shop.json\"\nsystem \"Shop\"",
