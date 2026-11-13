@@ -28,6 +28,8 @@ Project instructions store only the CLI/map entry, not copied definitions. See s
    with '| access: read|write|readwrite'; an edge without access stays an ordinary
    dependency. Record evidence with @ refs (@ path#Symbol in format 2/3). Mark
    unverified claims with unverified: and questions with open:.
+   If a symbol also matches calls, use a literal declaration prefix; see spec refs.
+   Read the matching code: a passing check --refs does not certify its meaning.
    Declare external providers as ext nodes and draw each caller's actual dependency,
    including its trigger or method. For independently fed stores, verify scope and
    join rules in code: document coverage, schedule and basis, then the join key and

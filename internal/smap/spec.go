@@ -226,9 +226,14 @@ ext platform_pg "Postgres" : shared database
   The path is relative to the repository root: the nearest ancestor of the map file that
   contains .git, else the map file's own directory. Absolute paths, URLs and paths outside
   the root are refused, and symlinks must resolve inside it. path:line must not pass the
-  end of a regular file. path#Symbol matches a literal whole word (letters, digits and _;
-  #Parse does not match ParseFast) in a regular file, and 'check --refs' prints the lines
-  each successful anchor was found on. A + owner may name code files that do not exist
+  end of a regular file; this does not detect a line that now means something else.
+  path#Symbol matches the exact literal text after # at whole-word boundaries (letters,
+  digits and _; #Parse does not match ParseFast). Spaces and punctuation are preserved:
+    @ inventory.ex#defp restock_item!
+  A declaration prefix can avoid matching calls. Keep the complete reference, including
+  spaces; whitespace must match exactly. 'check --refs' reports every matching line,
+  not just definitions. Inspect the code: neither line nor literal anchors certify its
+  meaning or uniqueness. A + owner may name code files that do not exist
   yet; a - owner keeps path safety but its refs no longer need to exist. Diagram refs are
   not code refs: a missing diagram is an error as soon as it is referenced, also on
   planned nodes.
