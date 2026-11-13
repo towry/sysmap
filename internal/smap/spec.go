@@ -69,7 +69,9 @@ vocabulary (format 3)
   A vocabulary path is double-quoted, without escapes or newlines, relative to the
   declaring map first, then its repository root. Absolute paths, URLs, root escapes
   and escaping symlinks fail. Only registered files load; canonical paths deduplicate.
-  Repeated terms lines merge unique IDs; terms cannot belong to an edge or flow.
+  Separate multiple IDs with commas (| terms: sales.cancel_order, sales.refund),
+  or repeat terms: lines; spaces alone do not separate IDs. Repeated lines merge
+  unique IDs; terms cannot belong to an edge or flow.
   Mount prefixes change node IDs, never context.term IDs. Reverse nodes are derived.
 
   Each JSON source has schema: 1, context and terms (an array, possibly empty).
