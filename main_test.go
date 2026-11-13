@@ -62,6 +62,38 @@ func TestVocabularyCLIBilingualCoreAndCapacity(t *testing.T) {
 	}
 }
 
+func TestVocabularyCLIUnknownTermExplainsMapScope(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, source string) string {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(source), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	write("sales.json", `{"schema":1,"context":{"id":"sales","language":"en","names":{"en":"Sales"},"description":"Orders"},"terms":[{"id":"return","names":{"en":"Return"},"definition":"Return goods.","distinctions":[{"term":"payments.refund","note":"Money is handled separately."}]}]}`)
+	write("payments.json", `{"schema":1,"context":{"id":"payments","language":"en","names":{"en":"Payments"},"description":"Money"},"terms":[{"id":"refund","names":{"en":"Refund"},"definition":"Return money."}]}`)
+	area := write("sales.smap", "# sysmap-format: 3\nvocab \"sales.json\"\nbiz returns\n  | terms: sales.return\n")
+	root := write("system.smap", "# sysmap-format: 3\nvocab \"payments.json\"\nbiz sales\n  mount sales.smap\n")
+	for _, flags := range [][]string{nil, {"--json"}} {
+		code, out, stderr := captureRun(t, append([]string{"check", area}, flags...)...)
+		text := out + stderr
+		if code != 1 || !strings.Contains(text, "unknown term") || !strings.Contains(text, "payments.refund") || !strings.Contains(text, "selected map and its mounts") || !strings.Contains(text, "composed root map") || !strings.Contains(text, "term ID") {
+			t.Fatalf("partial map diagnostic: exit %d, stdout %q, stderr %q", code, out, stderr)
+		}
+		code, out, stderr = captureRun(t, append([]string{"check", root}, flags...)...)
+		if code != 0 || stderr != "" || strings.Contains(out, "unknown term") {
+			t.Fatalf("composed map: exit %d, stdout %q, stderr %q", code, out, stderr)
+		}
+	}
+	write("sales.smap", "# sysmap-format: 3\nvocab \"sales.json\"\nbiz returns\n  | terms: payments.missing\n")
+	code, out, stderr := captureRun(t, "check", root)
+	if code != 1 || out != "" || !strings.Contains(stderr, "terms: on node") || !strings.Contains(stderr, "payments.missing") || !strings.Contains(stderr, "term ID") || !strings.Contains(stderr, "selected map and its mounts") {
+		t.Fatalf("genuinely missing term: exit %d, stdout %q, stderr %q", code, out, stderr)
+	}
+}
+
 func TestVocabularyCLIStablePagesAndDiscovery(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "system.smap")
