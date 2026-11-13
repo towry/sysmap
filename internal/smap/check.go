@@ -24,7 +24,47 @@ func (m *Model) Check() []Diag {
 	diags = append(diags, m.checkGateways()...)
 	diags = append(diags, m.checkMirrors()...)
 	diags = append(diags, m.checkAccess()...)
+	diags = append(diags, m.checkVocabulary()...)
 	return diags
+}
+
+// Vocabulary links refer to the final graph, after bind/removal. Evidence refs
+// deliberately do not participate in annotationOwners or touched ownership.
+func (m *Model) checkVocabulary() []Diag {
+	terms := m.vocabularyTerms()
+	var diags []Diag
+	for _, v := range m.Vocabulary {
+		for i, term := range v.Terms {
+			for j, distinction := range term.Distinctions {
+				if terms[distinction.Term] == nil {
+					address := fmt.Sprintf("terms[%d].distinctions[%d].term", i, j)
+					diags = append(diags, Diag{File: v.File, Line: v.Lines[address], Level: "error", Msg: fmt.Sprintf("vocabulary %s: unknown term %q", address, distinction.Term)})
+				}
+			}
+		}
+	}
+	for _, id := range m.Order {
+		if m.removed(id) {
+			continue
+		}
+		n := m.Nodes[id]
+		for _, ref := range n.Terms {
+			if terms[ref.ID] == nil {
+				diags = append(diags, Diag{File: n.File, Line: ref.Line, Level: "error", Msg: fmt.Sprintf("terms: on node %q refers to unknown term %q", id, ref.ID)})
+			}
+		}
+	}
+	return diags
+}
+
+func (m *Model) vocabularyTerms() map[string]*VocabularyTerm {
+	terms := map[string]*VocabularyTerm{}
+	for _, v := range m.Vocabulary {
+		for _, term := range v.Terms {
+			terms[v.Context.ID+"."+term.ID] = term
+		}
+	}
+	return terms
 }
 
 // checkLocal validates everything that can be decided file by file. Load runs it for
@@ -524,7 +564,16 @@ func (m *Model) CheckReferences() ([]Diag, []ResolvedRef) {
 	var diags []Diag
 	resolved := []ResolvedRef{}
 	for _, n := range m.annotationOwners() {
-		diags = append(diags, m.checkNodeRefs(n, n.Mark == "+", "", &resolved)...)
+		diags = append(diags, m.checkNodeRefs(n, n.Mark == "+", "", &resolved, "")...)
+	}
+	for _, v := range m.Vocabulary {
+		for i, term := range v.Terms {
+			owner := &Node{ID: "term " + v.Context.ID + "." + term.ID, File: v.File, Line: term.Line, Refs: term.Refs}
+			for j := range term.Refs {
+				owner.RefLines = append(owner.RefLines, term.Lines[fmt.Sprintf("refs[%d]", j)])
+			}
+			diags = append(diags, m.checkNodeRefs(owner, false, fmt.Sprintf("vocabulary terms[%d] %s ", i, owner.ID), &resolved, v.MapFile)...)
+		}
 	}
 	return diags, resolved
 }
@@ -620,18 +669,21 @@ func (m *Model) CheckAccept() []Diag {
 				})
 			}
 		}
-		diags = append(diags, m.checkNodeRefs(n, false, fmt.Sprintf("planned node %q ", n.ID), nil)...)
+		diags = append(diags, m.checkNodeRefs(n, false, fmt.Sprintf("planned node %q ", n.ID), nil, "")...)
 	}
 	return diags
 }
 
-func (m *Model) checkNodeRefs(n *Node, allowMissing bool, prefix string, resolved *[]ResolvedRef) []Diag {
+func (m *Model) checkNodeRefs(n *Node, allowMissing bool, prefix string, resolved *[]ResolvedRef, rootFile string) []Diag {
 	var diags []Diag
 	removed := n.Mark == "-" || m.removed(n.ID)
 	add := func(file string, line int, format string, args ...any) {
 		diags = append(diags, Diag{File: file, Line: line, Level: "error", Msg: fmt.Sprintf(format, args...)})
 	}
 	rawRoot := repoRoot(n.File)
+	if rootFile != "" {
+		rawRoot = repoRoot(rootFile)
+	}
 	root, err := filepath.Abs(rawRoot)
 	if err != nil {
 		root = rawRoot
@@ -643,7 +695,7 @@ func (m *Model) checkNodeRefs(n *Node, allowMissing bool, prefix string, resolve
 	for i, ref := range n.Refs {
 		// Diagrams are read and checked by Load with the same fallback, so --refs must not
 		// apply the code-ref rule (repository root only) and reject a map-relative diagram.
-		if isDiagramPath(ref) {
+		if rootFile == "" && isDiagramPath(ref) {
 			if removed {
 				if _, _, err := readDiagram(n.File, ref); errors.Is(err, errDiagramPath) {
 					line := n.Line

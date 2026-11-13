@@ -13,6 +13,211 @@ import (
 	"github.com/towry/sysmap/internal/smap"
 )
 
+func TestVocabularyCLIBilingualCoreAndCapacity(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "system.smap")
+	write := func(name, source string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(source), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("system.smap", "# sysmap-format: 3\nvocab \"sales.json\"\nbiz checkout\n  | terms: sales.smap\n")
+	term := map[string]any{"id": "smap", "names": map[string]string{"zh-CN": "取消订单", "en": "Cancel order"}, "aliases": map[string][]string{"zh-CN": {"撤单"}}, "definition": "停止订单继续履约。", "exclusions": []string{"不代表退款已经完成。"}, "examples": []string{strings.Repeat("example", 15000)}}
+	store := func() {
+		data, err := json.Marshal(map[string]any{"schema": 1, "context": map[string]any{"id": "sales", "language": "zh-CN", "names": map[string]string{"zh-CN": "销售", "en": "Sales"}, "description": "销售履约，不含仓储。"}, "terms": []any{term}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		write("sales.json", string(data))
+	}
+	store()
+	for _, word := range []string{"撤单", "CANCEL ORDER"} {
+		code, out, stderr := captureRun(t, "vocab", "--find", word, "--context", "sales", file)
+		if code != 0 || !strings.Contains(out, "sales.smap") || strings.Contains(out, "停止订单") || stderr != "" {
+			t.Fatalf("search: %d %q %q", code, out, stderr)
+		}
+	}
+	for _, flags := range [][]string{nil, {"--full"}, {"--json"}} {
+		args := append([]string{"vocab", "sales.smap", file}, flags...)
+		code, out, stderr := captureRun(t, args...)
+		if code != 0 || !strings.Contains(out, "不代表退款已经完成。") || !strings.Contains(out, "Cancel order") || strings.Contains(out, "exampleexample") || utf8.RuneCountInString(out) > outputLimit || stderr != "" {
+			t.Fatalf("core: %v: %d %q %q", flags, code, out, stderr)
+		}
+	}
+	if code, out, _ := captureRun(t, "show", "checkout", file); code != 0 || !strings.Contains(out, "Cancel order") {
+		t.Fatalf("node terms: %d %q", code, out)
+	}
+	term["definition"] = strings.Repeat("定义", 600)
+	store()
+	for _, flags := range [][]string{nil, {"--json"}} {
+		args := append([]string{"vocab", "sales.smap", file}, flags...)
+		if code, out, stderr := captureRun(t, args...); code != 2 || out != "" || !strings.Contains(stderr, "--full") {
+			t.Fatalf("atomic rejection: %d %q %q", code, out, stderr)
+		}
+		code, out, stderr := captureRun(t, append(args, "--full")...)
+		if code != 0 || !strings.Contains(out, "不代表退款已经完成。") || strings.Contains(out, "exampleexample") || stderr != "" {
+			t.Fatalf("core-only recovery: %d %q %q", code, out, stderr)
+		}
+	}
+}
+
+func TestVocabularyCLIStablePagesAndDiscovery(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "system.smap")
+	write := func(name string, data []byte) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var terms []any
+	for i := 0; i < 23; i++ {
+		name := fmt.Sprintf("Order %02d", i)
+		if i == 11 {
+			name = strings.Repeat("<\\\"", 400)
+		}
+		terms = append(terms, map[string]any{"id": fmt.Sprintf("t%02d", i), "names": map[string]string{"en": name, "zh-CN": "订单"}, "definition": "Move goods, not money.", "examples": []string{"First example", "Different second example"}, "aliases": map[string][]string{"en": {"purchase"}, "zh-CN": {"订单"}}})
+	}
+	for _, ctx := range []string{"sales", "warehouse"} {
+		data, err := json.Marshal(map[string]any{"schema": 1, "context": map[string]any{"id": ctx, "language": "en", "names": map[string]string{"en": "Orders"}, "description": "Scope for " + ctx}, "terms": terms})
+		if err != nil {
+			t.Fatal(err)
+		}
+		write(ctx+".json", data)
+	}
+	mapSource := "# sysmap-format: 3\nvocab \"sales.json\"\nvocab \"warehouse.json\"\n"
+	for i := 0; i < 25; i++ {
+		mapSource += fmt.Sprintf("biz n%d \"Order node %s\"\n", i, strings.Repeat("x", 80))
+	}
+	write("system.smap", []byte(mapSource))
+	for _, jsonMode := range []bool{false, true} {
+		seen := map[string]bool{}
+		oversized := 0
+		for page := 1; page < 30; page++ {
+			args := []string{"vocab", "sales", file, "--page", fmt.Sprint(page)}
+			if jsonMode {
+				args = append(args, "--json")
+			}
+			code, out, stderr := captureRun(t, args...)
+			fullCode, full, fullErr := captureRun(t, append(args, "--full")...)
+			if fullCode != 0 || fullErr != "" {
+				t.Fatalf("full page: %d %q", fullCode, fullErr)
+			}
+			if code == 2 {
+				oversized++
+				if out != "" || !strings.Contains(stderr, "--page "+fmt.Sprint(page)) || !strings.Contains(full, `sales.t11`) {
+					t.Fatalf("same-page recovery: %d %q %q", code, out, stderr)
+				}
+			} else if code != 0 || stderr != "" || out != full || utf8.RuneCountInString(out) > 1000 {
+				t.Fatalf("page %d: %d %q %q", page, code, out, stderr)
+			}
+			var ids []string
+			done := false
+			if jsonMode {
+				var report struct {
+					Items    []struct{ ID string }
+					NextPage *int `json:"next_page"`
+					Total    int
+				}
+				if err := json.Unmarshal([]byte(full), &report); err != nil || report.Total != 23 || len(report.Items) > 10 {
+					t.Fatalf("page envelope: %s %v", full, err)
+				}
+				for _, item := range report.Items {
+					ids = append(ids, item.ID)
+				}
+				done = report.NextPage == nil
+			} else {
+				for _, line := range strings.Split(full, "\n") {
+					if strings.HasPrefix(line, "sales.t") {
+						ids = append(ids, strings.Fields(line)[0])
+					}
+				}
+				done = strings.Contains(full, "End of results.")
+			}
+			for _, id := range ids {
+				if seen[id] {
+					t.Fatalf("duplicate page item %s", id)
+				}
+				seen[id] = true
+			}
+			if done {
+				break
+			}
+		}
+		if len(seen) != 23 || oversized != 1 {
+			t.Fatalf("page coverage: %d IDs, %d oversized", len(seen), oversized)
+		}
+	}
+	code, out, stderr := captureRun(t, "vocab", "--find", "订单", file, "--json")
+	if code != 0 || stderr != "" || !strings.Contains(out, "sales.t00") || !strings.Contains(out, "sales.t01") || strings.Contains(out, "definition") {
+		t.Fatalf("disambiguation: %d %q %q", code, out, stderr)
+	}
+	for _, ctx := range []string{"sales", "warehouse"} {
+		code, out, _ := captureRun(t, "vocab", "--find", "purchase", "--context", ctx, file)
+		if code != 0 || !strings.Contains(out, ctx+".t00") || strings.Contains(out, "Move goods") {
+			t.Fatalf("context search %s: %d %q", ctx, code, out)
+		}
+	}
+	for _, part := range []string{"examples", "aliases", "refs", "nodes"} {
+		code, out, stderr := captureRun(t, "vocab", "sales.t00", "--part", part, "--json", file)
+		if code != 0 || stderr != "" || !strings.Contains(out, `"kind":"`+part+`"`) || strings.Contains(out, "Move goods") {
+			t.Fatalf("part %s: %d %q %q", part, code, out, stderr)
+		}
+	}
+	code, out, _ = captureRun(t, "vocab", file, "--json")
+	if code != 0 || !strings.Contains(out, "Scope for sales") || !strings.Contains(out, "Scope for warehouse") {
+		t.Fatalf("context scopes: %d %q", code, out)
+	}
+	code, out, _ = captureRun(t, "find", "Order", file)
+	if code != 0 || utf8.RuneCountInString(out) > 1000 || !strings.Contains(out, "n0 [biz]") || !strings.Contains(out, "[term] sales.t00") || !strings.Contains(out, "omitted") {
+		t.Fatalf("mixed discovery: %d %q", code, out)
+	}
+	for _, args := range [][]string{{"sales.t00", "--page", "1"}, {"--part", "core"}, {"--context", "sales"}, {"sales.t00", "--find", "Order"}, {"--find", ""}, {"sales.t00", "--part", "missing"}, {"sales", "--page", "0"}, {"order"}, {"--find", "Order", "--context", ""}, {"sales.t00", "--part", ""}, {"sales", "warehouse"}, {"--refs"}} {
+		code, out, stderr := captureRun(t, append(append([]string{"vocab"}, args...), file)...)
+		if code != 2 || out != "" || stderr == "" {
+			t.Fatalf("invalid %v: %d %q %q", args, code, out, stderr)
+		}
+	}
+	// Execute the emitted commands, not only a hand-built equivalent: a bare
+	// system.smap is also a valid context.term selector in the new grammar.
+	t.Chdir(dir)
+	for _, env := range []string{"", "system.smap"} {
+		t.Setenv("SYSMAP_FILE", env)
+		for _, scenario := range []struct {
+			args     []string
+			prefix   string
+			wantCode int
+		}{
+			{[]string{"vocab", "sales"}, "Next: ", 0},
+			{[]string{"vocab", "sales.t11", "--json"}, "retry: ", 2},
+			{[]string{"find", "Order"}, "Vocabulary details: ", 0},
+		} {
+			code, out, stderr := captureRun(t, scenario.args...)
+			if code != scenario.wantCode {
+				t.Fatalf("command source %v: %d %q %q", scenario.args, code, out, stderr)
+			}
+			_, command, found := strings.Cut(out+stderr, scenario.prefix)
+			if !found {
+				t.Fatalf("missing command: %q %q", out, stderr)
+			}
+			command = strings.SplitN(command, "\n", 2)[0]
+			// This fixture's command words contain neither whitespace nor quotes.
+			words := strings.Fields(command)
+			for i := range words {
+				words[i] = strings.Trim(words[i], "'")
+			}
+			code, recovered, errOut := captureRun(t, words[1:]...)
+			if code != 0 || recovered == "" || errOut != "" {
+				t.Fatalf("emitted command %q: %d %q %q", command, code, recovered, errOut)
+			}
+			if scenario.wantCode == 2 && !strings.Contains(recovered, "Move goods, not money.") {
+				t.Fatalf("lost core: %q", recovered)
+			}
+		}
+	}
+}
+
 func TestCheckStrictJSONAndCommandFlags(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "map.smap")
 	if err := os.WriteFile(path, []byte("biz checkout\n  | Open: undecided\n"), 0o600); err != nil {
@@ -637,13 +842,13 @@ func TestCommandHelpListsOnlyItsOwnFlags(t *testing.T) {
 	if code, out, _ := captureRun(t, "accept", "-h"); code != 0 || !strings.Contains(out, "(none)") {
 		t.Fatalf("accept help = exit %d, stdout %q", code, out)
 	}
-	if code, _, stderr := captureRun(t, "outline", "-json"); code == 0 || !strings.Contains(stderr, "--json is only supported by check, impact") {
+	if code, _, stderr := captureRun(t, "outline", "-json"); code == 0 || !strings.Contains(stderr, "--json is only supported by vocab, check, impact") {
 		t.Fatalf("disallowed flag = exit %d, stderr %q", code, stderr)
 	}
 	if code, out, stderr := captureRun(t, "-help"); code != 0 || !strings.Contains(out, "sysmap outline") || stderr != "" {
 		t.Fatalf("global -help = exit %d, stdout %q, stderr %q", code, out, stderr)
 	}
-	if code, _, stderr := captureRun(t, "build", "--full"); code == 0 || !strings.Contains(stderr, "outline, show, find, check, impact, spec, guide") {
+	if code, _, stderr := captureRun(t, "build", "--full"); code == 0 || !strings.Contains(stderr, "outline, show, find, vocab, check, impact, spec, guide") {
 		t.Fatalf("--full command list = exit %d, stderr %q", code, stderr)
 	}
 }
@@ -731,7 +936,7 @@ func TestSpecPrintsSections(t *testing.T) {
 	if code, _, stderr := captureRun(t, "version", "--full"); code != 1 || !strings.Contains(stderr, "spec, guide") {
 		t.Fatalf("version --full = exit %d, stderr %q", code, stderr)
 	}
-	if code, _, stderr := captureRun(t, "spec", "--json"); code != 1 || !strings.Contains(stderr, "--json is only supported by check, impact") {
+	if code, _, stderr := captureRun(t, "spec", "--json"); code != 1 || !strings.Contains(stderr, "--json is only supported by vocab, check, impact") {
 		t.Fatalf("spec --json = exit %d, stderr %q", code, stderr)
 	}
 }

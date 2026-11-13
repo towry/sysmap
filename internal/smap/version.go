@@ -36,6 +36,9 @@ var releaseChanges = []struct{ version, change string }{
 	{"v0.2.0", "format 2 makes data flow explicit and adds node deletion, planned edges, and edge/flow details and refs; review new reserved-detail warnings, CLI argument/flag checks, check --strict/--json, anchored refs and touched-file coverage checks"},
 	{"v0.2.1", "the file format and checks did not change; outline adds a convergence section of convergence points (←N >= 2) with their edges and a (nodes) marker on isolated nodes"},
 	{"v0.2.2", "the file format and checks did not change (viewer cross-scope link badge and active node edge isolation)"},
+	// Stable target, also checked with SYSMAP_RELEASE_TAG=v0.3.0 for UL prereleases.
+	// This entry does not assert that a stable or prerelease has been published.
+	{"v0.3.0", "format 3 inherits format 2 and adds registered schema-1 vocabulary JSON and node terms; check vocabulary identities, strict JSON fields, repository-contained sources and term/distinction references, plus vocabulary refs with check --refs; migrate the whole mounted tree to 3 only when adopting vocabulary, keep format 1/2 otherwise; vocab reads atomic cores or stable pages, --part selects optional content and --full only lifts the same selection's capacity limit"},
 }
 
 var ProgramVersion = "dev"

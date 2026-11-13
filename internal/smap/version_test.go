@@ -84,6 +84,7 @@ func TestGuidanceHistoricalIntroductions(t *testing.T) {
 		{"v0.1.11", "v0.1.12", "check validates gateway: and mirror: contracts"},
 		{"v0.1.12", "v0.1.13", "store write chains trace external sources"},
 		{"v0.1.13", "v0.2.0", "format 2 makes data flow explicit"},
+		{"v0.2.2", "v0.3.0", "format 3 inherits format 2"},
 	}
 	for _, test := range tests {
 		ProgramVersion = test.before
@@ -109,6 +110,8 @@ func TestGuidanceUnknownHistoryAndMetadata(t *testing.T) {
 		{"not-a-release", "v0.1.13", "Review version is unknown"},
 		{"v0.1.2", "dev", "not a stable release"},
 		{"v0.1.2", "v0.2.0-rc.1", "not a stable release"},
+		{"v0.2.2", "v0.3.0-ul.1", "not a stable release"},
+		{"v0.3.0-ul.1", "v0.3.0", "Review version is unknown"},
 		{"v0.1.13", "v0.1.14", "No recorded release changes apply to this span; no verified migration checklist"},
 		{"v0.0.9", "v0.1.1", "no verified migration checklist"},
 		{"v0.0.9", "v0.1.13", "Release history is incomplete"},
@@ -128,5 +131,24 @@ func TestGuidanceUnknownHistoryAndMetadata(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Fatalf("missing %q in %s", want, got)
 		}
+	}
+}
+
+func TestPrereleaseVersionIdentityIsNotStableReview(t *testing.T) {
+	old := ProgramVersion
+	t.Cleanup(func() { ProgramVersion = old })
+	SetProgramVersion("0.3.0-ul.1")
+	if ProgramVersion != "v0.3.0-ul.1" {
+		t.Fatalf("lost prerelease identity: %q", ProgramVersion)
+	}
+	m := &Model{FileVersions: []FileVersion{{File: "shop.smap", Format: "3", Reviewed: "v0.2.2"}}}
+	got := m.VersionText()
+	for _, want := range []string{"sysmap version: v0.3.0-ul.1", "format 3", "not a stable release"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("version output lacks %q: %s", want, got)
+		}
+	}
+	if releaseVersion.MatchString(ProgramVersion) {
+		t.Fatal("prerelease must not qualify as sysmap-reviewed-with")
 	}
 }

@@ -26,6 +26,65 @@ type Diagram struct {
 	Text string
 }
 
+// VocabDeclaration records an explicit sidecar registration, not a writable map file.
+type VocabDeclaration struct {
+	Path, File string
+	Line       int
+}
+
+type TermReference struct {
+	ID   string
+	Line int
+}
+
+type VocabularyContext struct {
+	ID          string            `json:"id"`
+	Language    string            `json:"language"`
+	Names       map[string]string `json:"names"`
+	Description string            `json:"description"`
+}
+
+type TermDistinction struct {
+	Term string `json:"term"`
+	Note string `json:"note"`
+}
+
+type VocabularyTerm struct {
+	ID           string              `json:"id"`
+	Names        map[string]string   `json:"names"`
+	Aliases      map[string][]string `json:"aliases,omitempty"`
+	Definition   string              `json:"definition"`
+	Exclusions   []string            `json:"exclusions,omitempty"`
+	Distinctions []TermDistinction   `json:"distinctions,omitempty"`
+	Examples     []string            `json:"examples,omitempty"`
+	Refs         []string            `json:"refs,omitempty"`
+	Caveats      []string            `json:"caveats,omitempty"`
+	Nodes        []string            `json:"nodes,omitempty"` // derived, never accepted in source JSON
+	Line         int                 `json:"-"`
+	Lines        map[string]int      `json:"-"` // field/array addresses relative to the term
+}
+
+type Vocabulary struct {
+	Schema  int               `json:"schema"`
+	Context VocabularyContext `json:"context"`
+	Terms   []*VocabularyTerm `json:"terms"`
+	File    string            `json:"-"`
+	MapFile string            `json:"-"` // declaring map, for no-.git ref-root fallback
+	Lines   map[string]int    `json:"-"`
+}
+
+// VocabQuery selects content separately from capacity; Full never changes the selection.
+type VocabQuery struct {
+	Selector, Find, Context, Part, MapPath string
+	Page                                   int
+	JSON, Full                             bool
+}
+
+type VocabResult struct {
+	Output, Error string
+	Code          int
+}
+
 type Node struct {
 	ID          string
 	Kind        Kind
@@ -44,6 +103,7 @@ type Node struct {
 	Mount       string // path of a .smap file whose top-level nodes become this node's children
 	MountLine   int
 	Binds       []Bind
+	Terms       []TermReference
 }
 
 type Edge struct {
@@ -80,16 +140,18 @@ type Flow struct {
 }
 
 type Model struct {
-	Title, Desc  string
-	Nodes        map[string]*Node
-	Order        []string // declaration order
-	Roots        []string
-	Edges        []Edge
-	Flows        []Flow
-	Files        []string // every .smap file in the map, the root first
-	FileVersions []FileVersion
-	Alias        map[string]string // an id that a bind removed -> the node it was bound to
-	index        *index
+	Title, Desc       string
+	Nodes             map[string]*Node
+	Order             []string // declaration order
+	Roots             []string
+	Edges             []Edge
+	Flows             []Flow
+	Files             []string // every .smap file in the map, the root first
+	FileVersions      []FileVersion
+	Alias             map[string]string // an id that a bind removed -> the node it was bound to
+	VocabDeclarations []VocabDeclaration
+	Vocabulary        []*Vocabulary
+	index             *index
 }
 
 type index struct {
@@ -111,7 +173,11 @@ func (m *Model) idx() *index {
 }
 
 func (m *Model) format2() bool {
-	return len(m.FileVersions) > 0 && m.FileVersions[0].Format == "2"
+	return len(m.FileVersions) > 0 && (m.FileVersions[0].Format == "2" || m.FileVersions[0].Format == "3")
+}
+
+func (m *Model) format3() bool {
+	return len(m.FileVersions) > 0 && m.FileVersions[0].Format == "3"
 }
 
 func (m *Model) isStore(id string) bool {
@@ -779,7 +845,7 @@ func (m *Model) NodeStoreJoin(id string) *StoreJoin {
 	}
 }
 
-func sortedKeys(set map[string]bool) []string {
+func sortedKeys[T any](set map[string]T) []string {
 	out := make([]string, 0, len(set))
 	for k := range set {
 		out = append(out, k)

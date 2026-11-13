@@ -16,6 +16,7 @@ type PlanItem struct {
 	File       string            `json:"file,omitempty"`
 	Line       int               `json:"line,omitempty"`
 	Refs       []string          `json:"refs,omitempty"`
+	Terms      []string          `json:"terms,omitempty"`
 	Caveats    []string          `json:"caveats,omitempty"`
 	Mirrors    []MirrorItem      `json:"mirrors,omitempty"`
 	Scopes     map[string]string `json:"scopes,omitempty"`
@@ -126,6 +127,7 @@ func (m *Model) Impact() Impact {
 		}
 		item := PlanItem{ID: id, Mark: mark, Kind: n.Kind, Title: n.Title,
 			File: n.File, Line: n.Line, Refs: append([]string(nil), n.Refs...), Caveats: caveatLines(n), Mirrors: m.MirrorsFor(id),
+			Terms:      m.nodeTermNames(n),
 			ReusesCore: []string{}, DependsBiz: []string{}, DependsExt: []string{}, Dependents: []string{}, Paths: map[string][]string{}, Reasons: map[string]DependencyPath{}, Wired: []string{}, Flows: []string{}, Notes: []Note{}}
 
 		paths := map[string]DependencyPath{}
@@ -426,6 +428,7 @@ func (imp Impact) TextWithTasks(ownTasks map[string][]Task) string {
 			}
 		}
 		list("refs", it.Refs)
+		list("terms", it.Terms)
 		for _, c := range it.Caveats {
 			fmt.Fprintf(&b, "  caveat: %s\n", c)
 		}

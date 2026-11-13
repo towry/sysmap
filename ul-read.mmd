@@ -1,0 +1,23 @@
+sequenceDiagram
+    actor Agent as 用户或 Agent
+    participant CLI as cli
+    participant Load as loader / Load
+    participant Vocab as vocab
+    participant Report as reports
+    Agent->>CLI: vocab sales.cancel_order
+    CLI->>Load: 加载地图和显式登记的源
+    Load->>Vocab: 严格解码、身份与引用检查
+    alt 源无效或引用断链
+        Vocab-->>Load: 文件、行号、记录/字段诊断
+        Load-->>CLI: 无有效新快照
+        CLI-->>Agent: 非零退出，不返回伪正常定义
+    else 有效快照
+        Vocab-->>Load: 单源概念与派生节点关联
+        Load-->>CLI: 同一 Model 与输入版本
+        CLI->>Report: 选择完整 ID、core 与输出预算
+        alt 核心记录超过预算
+            Report-->>Agent: stdout 为空，提示仅对原核心加 --full
+        else 核心记录适合默认读取
+            Report-->>Agent: 中英名称、权威定义与全部关键限制，不夹带可选详情
+        end
+    end

@@ -17,10 +17,11 @@ const maxMountDepth = 8
 // Everything outside a mounted file is an `ext` stub inside it, which the mounting file joins
 // to a real node with `bind`, so the file can still be checked on its own.
 type loader struct {
-	src       map[string]string // file path -> contents
-	overrides map[string]string // precomputed accept output, validated before writes
-	diags     []Diag
-	diagrams  []diagramSource // Mermaid files, in read order, for the version hash
+	src          map[string]string // file path -> contents
+	overrides    map[string]string // precomputed accept output, validated before writes
+	diags        []Diag
+	diagrams     []diagramSource // Mermaid files, in read order, for the version hash
+	vocabSources []diagramSource // vocabulary bytes, never writable map inputs
 }
 
 type diagramSource struct{ path, text string }
@@ -49,6 +50,9 @@ func (l *loader) read(path string) (*Model, error) {
 	}
 	for i := range m.Flows {
 		m.Flows[i].File = path
+	}
+	for i := range m.VocabDeclarations {
+		m.VocabDeclarations[i].File = path
 	}
 	for _, d := range append(diags, m.checkLocal()...) {
 		d.File = path
@@ -99,6 +103,48 @@ func (l *loader) loadDiagrams(m *Model) {
 func isDiagramPath(path string) bool {
 	lower := strings.ToLower(path)
 	return strings.HasSuffix(lower, ".mmd") || strings.HasSuffix(lower, ".mermaid")
+}
+
+// Registrations are resolved only after composition. Language identities never
+// acquire mount prefixes, while one canonical source contributes bytes just once.
+func (l *loader) loadVocabulary(m *Model) {
+	seen := map[string]bool{}
+	contexts := map[string]string{}
+	for _, declaration := range m.VocabDeclarations {
+		text, file, err := readDiagram(declaration.File, declaration.Path)
+		if err != nil {
+			l.add(file, 1, "error", "vocabulary registered at %s:%d: cannot read %q: %v", declaration.File, declaration.Line, declaration.Path, err)
+			continue
+		}
+		identity := canonicalFile(file)
+		if seen[identity] {
+			continue
+		}
+		seen[identity] = true
+		l.vocabSources = append(l.vocabSources, diagramSource{path: file, text: text})
+		v, diags := decodeVocabulary(text, file, declaration.File)
+		l.diags = append(l.diags, diags...)
+		if v == nil {
+			continue
+		}
+		if previous, exists := contexts[v.Context.ID]; exists {
+			l.add(file, v.Lines["context.id"], "error", "vocabulary context.id %q conflicts with different source %s", v.Context.ID, previous)
+			continue
+		}
+		contexts[v.Context.ID] = file
+		m.Vocabulary = append(m.Vocabulary, v)
+	}
+	terms := m.vocabularyTerms()
+	for _, id := range m.Order {
+		if m.removed(id) {
+			continue
+		}
+		for _, ref := range m.Nodes[id].Terms {
+			if term := terms[ref.ID]; term != nil {
+				term.Nodes = append(term.Nodes, id)
+			}
+		}
+	}
 }
 
 // readDiagram returns the text and the path it was read from. An absolute path, a URL and a
@@ -232,11 +278,12 @@ func (l *loader) mount(m *Model, n *Node, stack []string) bool {
 		l.add(n.File, n.MountLine, "error", "cannot read mounted file %s: %v", path, err)
 		return false
 	}
-	if m.format2() != child.format2() {
-		l.add(n.File, n.MountLine, "error", "mixed map formats: migrate every reachable mounted file to format 2 together")
+	if m.format2() != child.format2() || m.format3() != child.format3() {
+		l.add(n.File, n.MountLine, "error", "mixed map formats: migrate every reachable mounted file to the same effective format (legacy, 2 or 3) together")
 		return false
 	}
 	l.expand(child, append(stack, abs))
+	m.VocabDeclarations = append(m.VocabDeclarations, child.VocabDeclarations...)
 
 	prefix := n.ID + "."
 	for _, cid := range child.Order {

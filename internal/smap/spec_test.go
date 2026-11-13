@@ -1,6 +1,8 @@
 package smap
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -40,7 +42,7 @@ func TestSpecSectionsCoverTheWholeSpec(t *testing.T) {
 }
 
 func TestSpecSectionBodyMatchesPrefixes(t *testing.T) {
-	for _, name := range []string{"example", "stores", "sto", "STORES", "mount"} {
+	for _, name := range []string{"example", "stores", "sto", "STORES", "mount", "vocab", "voc"} {
 		if body, err := SpecSectionBody(name); err != nil || body == "" {
 			t.Errorf("SpecSectionBody(%q) = %q, %v", name, body, err)
 		}
@@ -50,5 +52,72 @@ func TestSpecSectionBodyMatchesPrefixes(t *testing.T) {
 	}
 	if _, err := SpecSectionBody("nope"); err == nil || !strings.Contains(err.Error(), "unknown spec section") {
 		t.Errorf("unknown section = %v", err)
+	}
+}
+
+func TestGuideVocabularyEntryFitsDefaultOutput(t *testing.T) {
+	visible := []rune(Guide)
+	if len(visible) > 1000 {
+		visible = visible[:1000]
+	}
+	for _, trigger := range []string{
+		"sysmap version", "vocab -h", "sysmap vocab sales.cancel_order",
+		"sysmap vocab --find 撤单 --context sales", "exact context.term ID",
+		"Stop when", "only as needed", "do not preload the sidecar",
+		"same core/page and fields", "No match is not business absence",
+		"not copied definitions",
+	} {
+		if !strings.Contains(string(visible), trigger) {
+			t.Errorf("default guide must expose %q before the 1000-rune cap", trigger)
+		}
+	}
+}
+
+func TestSpecVocabularyExampleLoadsAndAnswers(t *testing.T) {
+	body, err := SpecSectionBody("vocab")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Exercise the actual fictional schema printed by spec, not a duplicate fixture.
+	_, source, ok := strings.Cut(body, "Fictional minimal source for sales.json:\n")
+	if !ok {
+		t.Fatal("missing vocabulary example")
+	}
+	source, _, ok = strings.Cut(source, "\n  Context requires")
+	if !ok {
+		t.Fatal("missing example end")
+	}
+	dir := t.TempDir()
+	for name, data := range map[string]string{
+		"sales.json": source,
+		"shop.smap":  "# sysmap-format: 3\nvocab \"sales.json\"\nbiz checkout \"Checkout\"\n  | terms: sales.cancel_order\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, m, diags, err := Load(filepath.Join(dir, "shop.smap"))
+	if err != nil || HasErrors(diags) {
+		t.Fatalf("spec example: %v, %v", err, diags)
+	}
+	for _, query := range []VocabQuery{
+		{Find: "撤单", Context: "sales"},
+		{Selector: "sales.cancel_order"},
+		{Selector: "sales.cancel_order", Part: "nodes"},
+	} {
+		result := m.Vocab(query)
+		if result.Code != 0 {
+			t.Fatalf("guide query %+v: %+v", query, result)
+		}
+		want := "sales.cancel_order"
+		if query.Selector != "" && query.Part == "" {
+			want = "取消不代表退款完成。"
+		}
+		if query.Part == "nodes" {
+			want = "checkout"
+		}
+		if !strings.Contains(result.Output, want) {
+			t.Fatalf("query %+v lacks %q: %+v", query, want, result)
+		}
 	}
 }

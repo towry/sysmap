@@ -3,39 +3,62 @@
 # that every @ ref below still resolves.
 system "sysmap" : a system map an agent can maintain in text and a person can browse in one HTML page
 
-biz cli "CLI" : routes commands, parses flags, prints diagnostics
+~ biz cli "CLI" : routes commands, parses flags, prints diagnostics
   | help: '<command> -h' lists only that command's flags and exits 0
-  | output: map and report text stops at 1000 characters unless --full; a chosen spec section prints whole; check --refs starts with resolved #Symbol anchors; JSON never truncates
+  | output: map and report text stops at 1000 characters unless --full; a chosen spec section prints whole; check --refs starts with resolved #Symbol anchors; map/check/impact JSON prints whole; vocab text and JSON paginate complete records within 1000 rune unless --full
   @ main.go#run
-core loader "Load and accept" : reads the map, composes mounts and binds, applies plans
+~ core loader "Load and accept" : reads the map, composes mounts and binds, applies plans
+  | vocab: 显式登记的术语源进入同一快照与输入 hash；accept 不写回术语源
   @ internal/smap/file.go#Load
   @ internal/smap/file.go#AcceptFiles
-core parser "Parser" : the sysmap language, line by line
+~ core parser "Parser" : the sysmap language, line by line
   @ internal/smap/parse.go#Parse
-core composer "Mounts and binds" : joins mounted files and rewires bound stubs
+~ core composer "Mounts and binds" : joins mounted files and rewires bound stubs
+  | vocabulary: mount 前缀只改变节点身份，不改变 context.term 身份
   @ internal/smap/compose.go#expand
-core model "Graph model" : dependency reach, store write chains, store joins
+~ core model "Graph model" : dependency reach, store write chains, store joins
   @ internal/smap/model.go#DependentPaths
-core checker "Checks and gates" : boundary rules, caveats, refs, accept gates
+~ core checker "Checks and gates" : boundary rules, caveats, refs, accept gates
+  | vocabulary: 术语代码引用只验证证据，不参与 annotationOwners 的代码归属
   @ internal/smap/check.go#CheckReferences
-core impact "Impact" : planned-change reach and the in-memory what-if
+~ core impact "Impact" : planned-change reach and the in-memory what-if
   @ internal/smap/impact.go#WhatIf
-core reports "Text reports" : outline, show, find and caveats for the terminal
+~ core reports "Text reports" : outline, show, find and caveats for the terminal
+  | vocabulary: 名称跨语言检索、按上下文消歧；默认单条不截断关键定义与限制
+  | selection: --part 只选当前所需内容；--full 只解除长度限制，保留原字段和原页；范围目录含权威适用说明
   @ internal/smap/text.go#Outline
-core render "Render" : viewer JSON and the one-file HTML page built from template.html and vendored dagre, panzoom and Pele
+  @ internal/smap/vocab_query.go#Vocab
+~ core render "Render" : viewer JSON and the one-file HTML page built from template.html and vendored dagre, panzoom and Pele
+  | vocabulary: 只消费已校验 Model；静态 HTML 明示快照，未登记词库时保持旧页面基线
   @ internal/smap/render.go#HTMLWithTasks
   @ internal/smap/template.html
 core serve "Browser server" : serves the page and follows map edits
   @ internal/smap/serve.go#Serve
 core tasks "Tasks overlay" : joins a Markdown checklist at view time
   @ internal/smap/tasks.go#ParseTasks
-core version "Release guidance" : reviewed-with advice and the release change table
+~ core version "Release guidance" : reviewed-with advice and the release change table
   @ internal/smap/version.go#Guidance
-biz docs "Versioned docs" : spec and agent guide printed by the CLI
+~ biz docs "Versioned docs" : spec and agent guide printed by the CLI
   | spec: an example plus named sections; 'sysmap spec <section>' prints one whole
+  | vocabulary: guide 提供 Agent 入口与按需速查；项目指令只引用入口，不复制业务定义
   @ internal/smap/spec.go#Spec
   @ internal/smap/spec.go#SpecSectionBody
   @ internal/smap/guide.go#Guide
+  @ README.md
++ core vocab "限界统一用语" : 解码每业务上下文的唯一术语源，保留字段位置并校验概念身份
+  | identity: context.term 不随中英文名称、文件挂载和架构层级改变
+  | language: 多语规范名与别名共享单概念；定义和排除边界只有一份权威原文
+  | unverified: 真实项目读取成本与沟通准确性尚未测量
+  @ internal/smap/vocab.go
+  @ ul-read.mmd
+~ ext distribution "Public CLI distribution" : towry/sysmap-cli 构建私有 main 的已审核提交并发布公开二进制
+  | workflow: towry/sysmap-cli/.github/workflows/prerelease.yml
+  | channel: prerelease 固定源码 SHA 与唯一标签，不替换 latest 或已有预发布资产
+  | privacy: 只发布二进制归档、校验和、安装器和最小构建身份，不发布私有源码与文档
+  @ ul-prerelease.mmd
+biz installer "Public installer" : 按版本下载公开 Release，校验后安装到指定目录
+  | isolation: SYSMAP_VERSION 与 SYSMAP_BIN_DIR 支持预发布和稳定版并存
+  @ install.sh
 
 # command surface
 cli -> loader : load the map
@@ -52,8 +75,11 @@ cli -> docs : spec and guide
 loader -> parser : parse each file
 loader -> composer : expand mounts and binds
 loader -> checker : composed-model rules
++ loader -> vocab : 按登记路径解码唯一源，整批错误阻止新快照
 composer -> parser : parse each mounted file
 checker -> model : rules read the graph
++ checker -> vocab : 校验术语关联和证据，不接管代码归属
++ vocab -> model : 已校验概念、源位置及反向关联的共享契约
 impact -> model : dependent paths and store joins
 impact -> tasks : planned node task lines
 reports -> model : read the tree
@@ -62,6 +88,7 @@ render -> model : viewer data from the graph
 serve -> loader : reload on request and file change
 serve -> render : page and data.json
 tasks -> model : roll up and check tasks per node
+distribution -> installer : 发布所选源码提交的安装器资产，不更改默认下载渠道
 
 flow command_run "A command run" : from argv to the printed answer
   cli -> loader : read the map and every mount
