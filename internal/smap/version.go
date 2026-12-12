@@ -39,6 +39,7 @@ var releaseChanges = []struct{ version, change string }{
 	// Stable target, also checked with SYSMAP_RELEASE_TAG=v0.3.0 for UL prereleases.
 	// This entry does not assert that a stable or prerelease has been published.
 	{"v0.3.0", "format 3 inherits format 2 and adds registered schema-1 vocabulary JSON and node terms; check vocabulary identities, strict JSON fields, repository-contained sources and term/distinction references, plus vocabulary refs with check --refs; migrate the whole mounted tree to 3 only when adopting vocabulary, keep format 1/2 otherwise; vocab reads atomic cores or stable pages, --part selects optional content and --full only lifts the same selection's capacity limit"},
+	{"v0.4.0", "the file format and checks did not change; multi-token #anchors match across whitespace runs and line wrapping, format 2/3 warn on @ path:line, formats 2/3 warn on free-text map prose over 240 runes or more than five lines per node (failures only under --strict), and human output stops at 3600 characters"},
 }
 
 var ProgramVersion = "dev"
