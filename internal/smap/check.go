@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // Check validates references and applies the boundary rules: a shared (core) node
@@ -92,6 +93,25 @@ func (m *Model) checkLocal() []Diag {
 				}
 				add(line, "warn", "detail %q looks like the reserved keyword %q; write it lowercase with no space before the colon", detail, key+":")
 			}
+		}
+	}
+	for _, n := range m.annotationOwners() {
+		freeText := 0
+		for i, detail := range n.Detail {
+			if _, _, ok := detailKey(detail); ok {
+				continue
+			}
+			freeText++
+			line := n.Line
+			if i < len(n.DetailLines) {
+				line = n.DetailLines[i]
+			}
+			if count := utf8.RuneCountInString(detail); count > detailLineMaxRunes {
+				add(line, "warn", "detail line is %d runes (max %d); move specifics to code and keep stable architecture constraints only", count, detailLineMaxRunes)
+			}
+		}
+		if freeText > detailLinesMaxPerNode {
+			add(n.Line, "warn", "node %q carries %d free-text detail lines (max %d); keep only stable architecture constraints", n.ID, freeText, detailLinesMaxPerNode)
 		}
 	}
 	if m.format2() {
@@ -680,6 +700,9 @@ func (m *Model) checkNodeRefs(n *Node, allowMissing bool, prefix string, resolve
 	add := func(file string, line int, format string, args ...any) {
 		diags = append(diags, Diag{File: file, Line: line, Level: "error", Msg: fmt.Sprintf(format, args...)})
 	}
+	warn := func(file string, line int, format string, args ...any) {
+		diags = append(diags, Diag{File: file, Line: line, Level: "warn", Msg: fmt.Sprintf(format, args...)})
+	}
 	rawRoot := repoRoot(n.File)
 	if rootFile != "" {
 		rawRoot = repoRoot(rootFile)
@@ -712,6 +735,9 @@ func (m *Model) checkNodeRefs(n *Node, allowMissing bool, prefix string, resolve
 			line = n.RefLines[i]
 		}
 		pathPart, num, anchor := m.codeRef(ref)
+		if m.format2() && num > 0 {
+			warn(n.File, line, "%sreference %q uses @ path:line, which drifts when code is formatted; use @ path or @ path#Symbol", prefix, ref)
+		}
 		p := filepath.FromSlash(pathPart)
 		full := filepath.Join(root, p)
 		if filepath.IsAbs(p) || strings.Contains(ref, "://") || !insideDir(root, full) || !insideRepoSymlinks(rootReal, full) {
@@ -748,11 +774,28 @@ func (m *Model) checkNodeRefs(n *Node, allowMissing bool, prefix string, resolve
 			continue
 		}
 		if anchor != "" {
-			word := regexp.MustCompile(`(^|[^\pL\pN_])` + regexp.QuoteMeta(anchor) + `($|[^\pL\pN_])`)
 			found := []int{}
-			for i, text := range strings.Split(string(data), "\n") {
-				if word.MatchString(text) {
-					found = append(found, i+1)
+			if len(strings.Fields(anchor)) <= 1 {
+				// A single identifier keeps the original per-line whole-word match.
+				word := regexp.MustCompile(`(^|[^\pL\pN_])` + regexp.QuoteMeta(anchor) + `($|[^\pL\pN_])`)
+				for i, text := range strings.Split(string(data), "\n") {
+					if word.MatchString(text) {
+						found = append(found, i+1)
+					}
+				}
+			} else {
+				// Multi-token anchors match across any whitespace run (formatter
+				// spacing or line wrapping) with whole-word boundaries at the ends.
+				body := strings.Fields(anchor)[0][0]
+				for _, loc := range anchorPattern(anchor).FindAllIndex(data, -1) {
+					start := loc[0]
+					for start < len(data) && data[start] != body {
+						start++
+					}
+					line := 1 + bytes.Count(data[:start], []byte("\n"))
+					if len(found) == 0 || found[len(found)-1] != line {
+						found = append(found, line)
+					}
 				}
 			}
 			if len(found) == 0 {
@@ -997,6 +1040,27 @@ func (m *Model) codeRef(ref string) (string, int, string) {
 	}
 	path, line := splitRef(ref)
 	return path, line, ""
+}
+
+const (
+	detailLineMaxRunes    = 240
+	detailLinesMaxPerNode = 5
+)
+
+// anchorPattern builds the whole-word matcher for a #anchor. Multi-token anchors
+// allow any run of whitespace (including newlines) between tokens so formatter
+// wrapping cannot break a reference; single tokens behave exactly as before.
+func anchorPattern(anchor string) *regexp.Regexp {
+	tokens := strings.Fields(anchor)
+	if len(tokens) == 0 {
+		return regexp.MustCompile(regexp.QuoteMeta(anchor))
+	}
+	parts := make([]string, 0, len(tokens))
+	for _, token := range tokens {
+		parts = append(parts, regexp.QuoteMeta(token))
+	}
+	body := strings.Join(parts, `\s+`)
+	return regexp.MustCompile(`(^|[^\pL\pN_])` + body + `($|[^\pL\pN_])`)
 }
 
 func splitRef(ref string) (string, int) {

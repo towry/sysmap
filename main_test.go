@@ -1001,7 +1001,7 @@ func TestHumanOutputStopsAtTheLimitUntilFull(t *testing.T) {
 	wide := filepath.Join(dir, "wide.smap")
 	var wideSource strings.Builder
 	wideSource.WriteString("# sysmap-format: 2\n")
-	for i := 0; i < 40; i++ {
+	for i := 0; i < 80; i++ {
 		fmt.Fprintf(&wideSource, "biz n%02d \"节点 %02d\" : 这是第 %d 个节点的说明，用来测试多字节截断边界\n", i, i, i)
 	}
 	if err := os.WriteFile(wide, []byte(wideSource.String()), 0o600); err != nil {

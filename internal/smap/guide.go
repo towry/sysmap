@@ -17,7 +17,7 @@ Project instructions store only the CLI/map entry, not copied definitions. See s
 1. Read the repository's instructions and the code before editing its map. Run
    sysmap outline, then sysmap show <id...> and sysmap find <query> to inspect
    the relevant boundaries. Use sysmap spec for this binary's exact syntax; with
-   no section it lists its sections. Map output stops at 1000 characters unless
+   no section it lists its sections. Map output stops at 3600 characters unless
    --full is passed: narrow the query, and use --full when you need the
    convergence section at the end of an outline; a chosen spec section prints whole.
    In the convergence section, check whether one fact has several sources or
@@ -26,9 +26,11 @@ Project instructions store only the CLI/map entry, not copied definitions. See s
    biz for business-specific code and ext for outside systems. In format 2/3 maps,
    declare data holders with '| store: <description>' and say what each edge does
    with '| access: read|write|readwrite'; an edge without access stays an ordinary
-   dependency. Record evidence with @ refs (@ path#Symbol in format 2/3). Mark
+   dependency. Record evidence with bare '@ path'; add '#Symbol' only for a
+   multi-responsibility file (router, config, large store). Do not use '@ path:line':
+   line numbers drift when code is formatted. Mark
    unverified claims with unverified: and questions with open:.
-   If a symbol also matches calls, use a literal declaration prefix; see spec refs.
+   If a symbol also matches calls, use a short literal declaration prefix; see spec refs.
    Read the matching code: a passing check --refs does not certify its meaning.
    Declare external providers as ext nodes and draw each caller's actual dependency,
    including its trigger or method. For independently fed stores, verify scope and
@@ -37,8 +39,9 @@ Project instructions store only the CLI/map entry, not copied definitions. See s
    consumer actually reads a store.
 3. Before implementation, run 'sysmap impact <id...> [file]' on the nodes the
    change will edit: it overlays ~ in memory, keeps existing +, ~ and - marks and
-   writes nothing. Then mark additions +, changes ~, and (format 2/3) removals -
-   plus planned edges with + and -, and run sysmap impact again. Review existing
+   writes nothing. Marking additions +, changes ~, and (format 2/3) removals - plus
+   planned edges with + and - is opt-in for cross-boundary refactors; ordinary map
+   updates edit directly. Run sysmap impact again when you did mark. Review existing
    dependents and flows, not just planned nodes. Before coding, run check --refs and
    check --touched <files> on the planned write surface. If the reach is wider than
    the feature warrants, revise placement or dependencies and rerun these checks

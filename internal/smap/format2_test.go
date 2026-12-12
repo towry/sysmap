@@ -144,18 +144,28 @@ flow work
 			file := writeMapFile(t, dir, "map.smap", "# sysmap-format: "+format+"\ncore inventory\n  @ inventory.ex#defp restock_item!\n")
 			m, _ := loadModel(t, file)
 			diags, refs := m.CheckReferences()
-			// Literal matching excludes calls, different whitespace and longer names,
-			// but still includes a comment: it is not a definition parser.
-			if HasErrors(diags) || len(refs) != 1 || refs[0].Ref != "inventory.ex#defp restock_item!" || !reflect.DeepEqual(refs[0].Lines, []int{4, 5}) {
+			// Literal matching excludes calls and longer names, but includes a comment
+			// and now tolerates formatter spacing: `defp  restock_item!` on line 2 is
+			// the same definition after a formatter run.
+			if HasErrors(diags) || len(refs) != 1 || refs[0].Ref != "inventory.ex#defp restock_item!" || !reflect.DeepEqual(refs[0].Lines, []int{2, 4, 5}) {
 				t.Fatalf("declaration literal: %+v %+v", diags, refs)
 			}
 			writeMapFile(t, dir, "inventory.ex", "# inserted line\n"+code)
-			if d, r := m.CheckReferences(); HasErrors(d) || len(r) != 1 || !reflect.DeepEqual(r[0].Lines, []int{5, 6}) {
+			if d, r := m.CheckReferences(); HasErrors(d) || len(r) != 1 || !reflect.DeepEqual(r[0].Lines, []int{3, 5, 6}) {
 				t.Fatalf("moved declaration literal: %+v %+v", d, r)
 			}
+			// Every `defp` gets formatter-style double spacing; the anchor still holds.
 			writeMapFile(t, dir, "inventory.ex", strings.ReplaceAll(code, "defp restock", "defp  restock"))
-			if d, r := m.CheckReferences(); !HasErrors(d) || len(r) != 0 {
-				t.Fatalf("changed literal must fail: %+v %+v", d, r)
+			if d, r := m.CheckReferences(); HasErrors(d) || len(r) != 1 || !reflect.DeepEqual(r[0].Lines, []int{2, 4, 5}) {
+				t.Fatalf("formatter spacing must not break the anchor: %+v %+v", d, r)
+			}
+			// A multi-token anchor wrapped across lines is still the same definition.
+			writeMapFile(t, dir, "config.ex", "config :app,\n  :key\n")
+			wrapFile := writeMapFile(t, dir, "wrap.smap", "# sysmap-format: "+format+"\ncore cfg\n  @ config.ex#config :app, :key\n")
+			wm, _ := loadModel(t, wrapFile)
+			wd, wr := wm.CheckReferences()
+			if HasErrors(wd) || len(wr) != 1 || !reflect.DeepEqual(wr[0].Lines, []int{1}) {
+				t.Fatalf("wrapped multi-token anchor: %+v %+v", wd, wr)
 			}
 		})
 	}
@@ -910,5 +920,78 @@ func TestImpactNodePlansFollowDeclaringMountLifetimes(t *testing.T) {
 	imp := m.Impact()
 	if len(imp.Items) != 2 || !slices.Equal(imp.Summary.Removed, []string{"parent", "cache"}) {
 		t.Fatalf("same-source removals = %+v", imp)
+	}
+}
+
+func TestFormat2PathLineRefWarns(t *testing.T) {
+	dir := t.TempDir()
+	writeMapFile(t, dir, "app/a.go", "one\ntwo\nthree\n")
+	root := writeMapFile(t, dir, "map.smap", "# sysmap-format: 2\nbiz a \"A\"\n  @ app/a.go:2\n")
+	_, m, _, err := Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	diags := m.CheckRefs()
+	found := false
+	for _, d := range diags {
+		if d.Level == "warn" && strings.Contains(d.Msg, "path:line") && strings.Contains(d.Msg, "drifts") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected a path:line warning, got %+v", diags)
+	}
+	if HasErrors(diags) {
+		t.Fatalf("path:line must warn, not error: %+v", diags)
+	}
+
+	// Format 1 keeps the old line-ref behaviour without the new warning.
+	legacy := writeMapFile(t, dir, "legacy.smap", "biz a \"A\"\n  @ app/a.go:2\n")
+	_, lm, _, err := Load(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range lm.CheckRefs() {
+		if d.Level == "warn" && strings.Contains(d.Msg, "path:line") {
+			t.Fatalf("format 1 must not warn about path:line: %+v", d)
+		}
+	}
+}
+
+func TestCheckWarnsOnDetailBudgets(t *testing.T) {
+	long := strings.Repeat("x", 241)
+	source := "biz a \"A\"\n  | " + long + "\n" +
+		"  | first stable constraint\n  | second\n  | third\n  | fourth\n  | fifth\n  | sixth\n" +
+		"  | unverified: reserved lines do not count\n"
+	m, parseDiags := Parse(source)
+	if HasErrors(parseDiags) {
+		t.Fatalf("parse: %+v", parseDiags)
+	}
+	diags := m.Check()
+	var longWarn, countWarn bool
+	for _, d := range diags {
+		if d.Level != "warn" {
+			continue
+		}
+		if strings.Contains(d.Msg, "241 runes") {
+			longWarn = true
+		}
+		if strings.Contains(d.Msg, "free-text detail lines") && strings.Contains(d.Msg, "max 5") {
+			countWarn = true
+		}
+	}
+	if !longWarn || !countWarn {
+		t.Fatalf("expected long-line and count warnings, got %+v", diags)
+	}
+
+	// Five free-text lines stay under the per-node budget.
+	ok, parseDiags := Parse("biz b \"B\"\n  | one\n  | two\n  | three\n  | four\n  | five\n  | unverified: not free text\n")
+	if HasErrors(parseDiags) {
+		t.Fatalf("parse: %+v", parseDiags)
+	}
+	for _, d := range ok.Check() {
+		if d.Level == "warn" && strings.Contains(d.Msg, "free-text detail lines") {
+			t.Fatalf("five free-text lines must not warn: %+v", d)
+		}
 	}
 }
