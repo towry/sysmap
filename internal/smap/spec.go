@@ -95,7 +95,7 @@ vocabulary (format 3)
   empty actual strings and trailing JSON fail with source file/line/field diagnostics.
   Missing optional fields mean empty collections. Definitions have no source length cap.
   caveats require nonempty open: or unverified: text. distinctions and node terms
-  must resolve. refs use repository-root path[:line|#Symbol] rules, checked by --refs;
+  must resolve. refs use repository-root bare paths (default) or path#Symbol, checked by --refs;
   vocabulary refs never become touched-file code owners. A bad source fails the whole
   load; serve retains its complete last-good map and vocabulary, not a mixed snapshot.
 
@@ -221,22 +221,29 @@ ext platform_pg "Postgres" : shared database
   2 and 3 are separate classes. Node prefixes never alter vocabulary context.term IDs.
 
 @ refs
-  @ path[:line]      (all formats)
-  @ path#Symbol      (format 2/3)
+  @ path             (default, all formats)
+  @ path#Symbol      (format 2/3, multi-responsibility files)
+  Bare '@ path' is the default: it states that this node owns the file without copying
+  code details that rot. Add '#Symbol' only when one file carries several concepts
+  (routers, config files, large multi-concept stores) and the node must point at one of
+  them. '@ path:line' is discouraged: a formatter or an inserted line silently moves the
+  target, so format 2/3 maps emit a warning for it and '--strict' fails.
+
   The path is relative to the repository root: the nearest ancestor of the map file that
   contains .git, else the map file's own directory. Absolute paths, URLs and paths outside
-  the root are refused, and symlinks must resolve inside it. path:line must not pass the
-  end of a regular file; this does not detect a line that now means something else.
-  path#Symbol matches the exact literal text after # at whole-word boundaries (letters,
-  digits and _; #Parse does not match ParseFast). Spaces and punctuation are preserved:
+  the root are refused, and symlinks must resolve inside it. A legacy path:line must not
+  pass the end of a regular file; it does not detect a line that now means something else.
+  path#Symbol matches the literal text after # at whole-word boundaries (letters, digits
+  and _; #Parse does not match ParseFast). Spaces and punctuation are preserved, and any
+  run of whitespace between tokens matches, so formatter spacing and line wrapping do not
+  break the anchor:
     @ inventory.ex#defp restock_item!
-  A declaration prefix can avoid matching calls. Keep the complete reference, including
-  spaces; whitespace must match exactly. 'check --refs' reports every matching line,
-  not just definitions. Inspect the code: neither line nor literal anchors certify its
-  meaning or uniqueness. A + owner may name code files that do not exist
-  yet; a - owner keeps path safety but its refs no longer need to exist. Diagram refs are
-  not code refs: a missing diagram is an error as soon as it is referenced, also on
-  planned nodes.
+  A short declaration prefix can avoid matching calls. Keep the complete reference,
+  including spaces. 'check --refs' reports every matching line, not just definitions.
+  Inspect the code: neither line nor literal anchors certify its meaning or uniqueness.
+  A + owner may name code files that do not exist yet; a - owner keeps path safety but
+  its refs no longer need to exist. Diagram refs are not code refs: a missing diagram is
+  an error as soon as it is referenced, also on planned nodes.
 
 diagrams
   Each @ ref whose path ends in .mmd or .mermaid loads a Mermaid diagram file. A node may
@@ -380,11 +387,16 @@ rules checked by 'sysmap check'
          an edge into a node with "| gateway: <id[, id...]>" from outside the gateway subtree
          a malformed "| mirror: <id> : <reason>" or empty "| gateway:" line
          a detail line that looks like a reserved keyword with different case or spacing
+         (formats 2/3) a free-text detail line over 240 runes, or more than 5 free-text
+         detail lines on one node (map prose records stable architecture, not
+         implementation details); reserved keys and format 3 terms: are exempt
   --tasks also warns: a task names an unknown node; a + or ~ node has no task
-  --refs also checks each @ path[:line|#Symbol]: the path must stay inside the repository
-         root, exist (a + owner may name a missing file; a removed owner has safety-only
-         checks), a line number must not pass the end
-         of a regular file, and a #Symbol anchor must occur as a whole word in it.
+  --refs also checks each @ path (optionally #Symbol): the path must stay inside the
+         repository root, exist (a + owner may name a missing file; a removed owner has
+         safety-only checks). A legacy line number must not pass the end of a regular
+         file, and format 2/3 maps warn that path:line drifts when code is formatted;
+         a #Symbol anchor must occur at a whole-word boundary, matching across whitespace
+         runs so formatter spacing or line wrapping does not break it.
          Successful anchors are reported with the lines they were found on.
          Vocabulary refs obey the same path/anchor rules but never own touched files.
   --touched <files> also warns when a touched code file belongs to an unmarked node
@@ -397,7 +409,7 @@ command notes
   'sysmap find <query>' with no match prints a notice to stderr, exits 0 and writes
   nothing to stdout. 'show' and 'outline' suggest the closest ids for an unknown id.
   'sysmap impact <id...> [file]' is the what-if form: it marks nodes ~ in memory only.
-  Human-readable output stops at 1000 characters and prints a notice; add --full to
+  Human-readable output stops at 3600 characters and prints a notice; add --full to
   print all, or narrow the query. A selected 'sysmap spec <section>' prints whole;
   check --refs prints its resolved #Symbol anchors first. Map/check/impact JSON is complete;
   vocab text and JSON instead follow the atomic 1000-rune core/page budget above, and

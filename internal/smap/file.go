@@ -222,6 +222,12 @@ func AcceptFiles(files []string) (markers int, writtenFiles []string, err error)
 		return 0, nil, fmt.Errorf("cannot accept a map with errors: %s", diags[0].Msg)
 	}
 	if gates := m.CheckAccept(); HasErrors(gates) {
+		// Report the blocking error, not an earlier warning that merely precedes it.
+		for _, d := range gates {
+			if d.Level == "error" {
+				return 0, nil, fmt.Errorf("cannot accept: %s", d.Msg)
+			}
+		}
 		return 0, nil, fmt.Errorf("cannot accept: %s", gates[0].Msg)
 	}
 	incident := map[string]map[int]bool{}

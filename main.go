@@ -46,7 +46,7 @@ check warns when a changed code file is not covered by a planned owner. --covera
 checks ownership without plan marks; --strict fails on warnings; --json prints one report.
 --tasks <file> joins a Markdown checklist for serve, build, json, check, show and impact;
 it is never read without the flag and never changes the .smap.
-Human-readable output stops at 1000 characters with a notice; add --full to print all,
+Human-readable output stops at 3600 characters with a notice; add --full to print all,
 or narrow the query (outline <id>, show <id>). A selected 'sysmap spec <section>'
 prints whole; check --refs starts with resolved #Symbol anchors. Map/check/impact JSON is complete.
 vocab text and JSON use atomic pages of at most 10 items and 1000 characters; --full
@@ -55,8 +55,8 @@ only removes the capacity limit for the same core/page, never expands optional p
 
 // outputLimit is how much human-readable output a command prints before it stops
 // and points at --full. Agents read these commands, so an accidental full-map
-// dump must not consume their context.
-const outputLimit = 1000
+// dump must not consume their context; 3600 fits normal bounded nodes in one call.
+const outputLimit = 3600
 
 // allowedFlags is the single source of truth for which flags each command
 // accepts. Every flag is registered on the FlagSet so parsing keeps normal flag
@@ -114,7 +114,7 @@ func run(args []string) int {
 	fs.BoolVar(&caveats, "caveats", false, "list nodes with unverified: or open: caveats")
 	fs.BoolVar(&planned, "planned", false, "show all planned (+ and ~) nodes")
 	fs.StringVar(&tasks, "tasks", "", "tasks checklist file")
-	fs.BoolVar(&full, "full", false, "print all output instead of stopping at 1000 characters")
+	fs.BoolVar(&full, "full", false, "print all output instead of stopping at 3600 characters")
 	vocabFind, context, part, page := "", "", "core", 1
 	fs.StringVar(&vocabFind, "find", "", "search vocabulary")
 	fs.StringVar(&context, "context", "", "restrict vocabulary search to a context")
