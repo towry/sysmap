@@ -960,7 +960,7 @@ func TestFormat2PathLineRefWarns(t *testing.T) {
 
 func TestCheckWarnsOnDetailBudgets(t *testing.T) {
 	long := strings.Repeat("x", 241)
-	source := "biz a \"A\"\n  | " + long + "\n" +
+	source := "# sysmap-format: 2\nbiz a \"A\"\n  | " + long + "\n" +
 		"  | first stable constraint\n  | second\n  | third\n  | fourth\n  | fifth\n  | sixth\n" +
 		"  | unverified: reserved lines do not count\n"
 	m, parseDiags := Parse(source)
@@ -985,7 +985,7 @@ func TestCheckWarnsOnDetailBudgets(t *testing.T) {
 	}
 
 	// Five free-text lines stay under the per-node budget.
-	ok, parseDiags := Parse("biz b \"B\"\n  | one\n  | two\n  | three\n  | four\n  | five\n  | unverified: not free text\n")
+	ok, parseDiags := Parse("# sysmap-format: 2\nbiz b \"B\"\n  | one\n  | two\n  | three\n  | four\n  | five\n  | unverified: not free text\n")
 	if HasErrors(parseDiags) {
 		t.Fatalf("parse: %+v", parseDiags)
 	}
@@ -993,5 +993,71 @@ func TestCheckWarnsOnDetailBudgets(t *testing.T) {
 		if d.Level == "warn" && strings.Contains(d.Msg, "free-text detail lines") {
 			t.Fatalf("five free-text lines must not warn: %+v", d)
 		}
+	}
+}
+
+func TestCheckDetailBudgetsAreFormat2OnlyAndRuneAware(t *testing.T) {
+	long := strings.Repeat("界", 241)
+	// Format 1 keeps its old diagnostics: the new prose budgets never fire.
+	legacy, parseDiags := Parse("biz a \"A\"\n  | " + long + "\n  | one\n  | two\n  | three\n  | four\n  | five\n  | six\n")
+	if HasErrors(parseDiags) {
+		t.Fatalf("parse: %+v", parseDiags)
+	}
+	for _, d := range legacy.Check() {
+		if strings.Contains(d.Msg, "runes") || strings.Contains(d.Msg, "free-text detail lines") {
+			t.Fatalf("format 1 must not emit prose budgets: %+v", d)
+		}
+	}
+
+	// Rune counting, not bytes: 240 CJK runes pass, 241 warn.
+	atLimit := strings.Repeat("界", 240)
+	ok, parseDiags := Parse("# sysmap-format: 2\nbiz b \"B\"\n  | " + atLimit + "\n")
+	if HasErrors(parseDiags) {
+		t.Fatalf("parse: %+v", parseDiags)
+	}
+	for _, d := range ok.Check() {
+		if strings.Contains(d.Msg, "runes") {
+			t.Fatalf("240 CJK runes must pass: %+v", d)
+		}
+	}
+	over, _ := Parse("# sysmap-format: 2\nbiz c \"C\"\n  | " + long + "\n")
+	warned := false
+	for _, d := range over.Check() {
+		if strings.Contains(d.Msg, "241 runes") {
+			warned = true
+		}
+	}
+	if !warned {
+		t.Fatalf("241 CJK runes must warn: %+v", over.Check())
+	}
+}
+
+func TestFormat3TermsAreExemptFromProseBudgets(t *testing.T) {
+	// A valid (if unresolved) full term ID, long enough to trip the 240-rune budget
+	// if terms: were treated as free text.
+	longTerms := "terms: sales." + strings.Repeat("t0", 130)
+	source := "# sysmap-format: 3\nbiz a \"A\"\n  | one\n  | two\n  | three\n  | four\n  | five\n  | " + longTerms + "\n"
+	m, parseDiags := Parse(source)
+	if HasErrors(parseDiags) {
+		t.Fatalf("parse: %+v", parseDiags)
+	}
+	for _, d := range m.Check() {
+		if d.Level == "warn" && (strings.Contains(d.Msg, "runes") || strings.Contains(d.Msg, "free-text detail lines")) {
+			t.Fatalf("format 3 terms: must be exempt from prose budgets: %+v", d)
+		}
+	}
+}
+
+func TestMultiTokenAnchorMatchesConsecutiveLines(t *testing.T) {
+	dir := t.TempDir()
+	writeMapFile(t, dir, "file.ex", "# def foo\ndef foo\n")
+	root := writeMapFile(t, dir, "map.smap", "# sysmap-format: 2\ncore a\n  @ file.ex#def foo\n")
+	_, m, _, err := Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	diags, refs := m.CheckReferences()
+	if HasErrors(diags) || len(refs) != 1 || !reflect.DeepEqual(refs[0].Lines, []int{1, 2}) {
+		t.Fatalf("consecutive multi-token anchors: %+v %+v", diags, refs)
 	}
 }

@@ -387,8 +387,9 @@ rules checked by 'sysmap check'
          an edge into a node with "| gateway: <id[, id...]>" from outside the gateway subtree
          a malformed "| mirror: <id> : <reason>" or empty "| gateway:" line
          a detail line that looks like a reserved keyword with different case or spacing
-         a free-text detail line over 240 runes, or more than 5 free-text detail lines on
-         one node (map prose records stable architecture, not implementation details)
+         (formats 2/3) a free-text detail line over 240 runes, or more than 5 free-text
+         detail lines on one node (map prose records stable architecture, not
+         implementation details); reserved keys and format 3 terms: are exempt
   --tasks also warns: a task names an unknown node; a + or ~ node has no task
   --refs also checks each @ path (optionally #Symbol): the path must stay inside the
          repository root, exist (a + owner may name a missing file; a removed owner has
